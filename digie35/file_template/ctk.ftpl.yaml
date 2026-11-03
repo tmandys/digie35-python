@@ -23,7 +23,7 @@ parts:
     type: counter
     suffix: "_"
     if: "je_nulka == 0"
-    regex: '^[A-Za-z0-9]+_(\d+)_'
+    regex: '^.+_(\d+)_'
     editable: capture
     multi: True
 
