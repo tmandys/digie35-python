@@ -26,6 +26,8 @@ share/python-wheels/
 *.egg
 MANIFEST
 digie35/previews/*
+digie35/test_targets/*
+target-reports/*
 
 # PyInstaller
 #  Usually these files are written by a python script from a template

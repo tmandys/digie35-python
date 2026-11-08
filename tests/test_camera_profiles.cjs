@@ -28,6 +28,19 @@ function config(id = 'camera-a') {
             overrides: {focus: {set: '200'}}},
     ]}};
 }
+
+test('Escape dismisses Add submenu and returns focus without closing the profile dialog', () => {
+    const {profiles, elements, context} = setup();
+    context.document.getElementById('camera-profile-add-menu-items').hidden = true;
+    let focused = false, stopped = false, prevented = false;
+    context.document.getElementById('camera-profile-add-toggle').focus = () => {focused = true;};
+    profiles.toggleAddMenu();
+    assert.equal(elements['camera-profile-add-menu-items'].hidden, false);
+    profiles.addMenuKeydown({key: 'Escape', preventDefault() {prevented = true;}, stopPropagation() {stopped = true;}});
+    assert.equal(elements['camera-profile-add-menu-items'].hidden, true);
+    assert.equal(elements['camera-profile-add-toggle'].ariaExpanded, 'false');
+    assert.ok(focused && stopped && prevented);
+});
 test('template preserves inactive values, explicit flags, and empty values', () => {
     const {profiles: p} = setup();
     assert.equal(p.templateValue({set: true, check: false}), undefined);

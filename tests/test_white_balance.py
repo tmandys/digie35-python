@@ -74,7 +74,7 @@ class WhiteBalanceTests(unittest.IsolatedAsyncioTestCase):
             if result["done"]: break
         self.assertTrue(result["done"])
 
-    async def test_both_whites_participate_but_disabled_white_stays_off(self):
+    async def test_both_whites_participate_and_disabled_whites_are_enabled(self):
         self.light.get_capabilities = lambda: {"rgbaw_backlight":True, "rgb_backlight":True, "white_backlight":True}
         self.light.light["color"] = "amber+white+red+green+blue"
         self.light.light["gain"].update(amber=1, white=1)
@@ -89,8 +89,8 @@ class WhiteBalanceTests(unittest.IsolatedAsyncioTestCase):
         self.light.light["gain"].update(amber=0, white=0)
         token = self.begin()
         self.wb.step(self.owner, token, self.rgb(film=(1,1,1)))
-        self.assertEqual(self.light.light["gain"]["white"], 0)
-        self.assertEqual(self.light.light["gain"]["amber"], 0)
+        self.assertGreater(self.light.light["gain"]["white"], 0)
+        self.assertGreater(self.light.light["gain"]["amber"], 0)
 
     async def test_limited_blue_is_balanced_by_dimming_other_channels(self):
         self.light.light.update(color="red+green+blue", gain={"red":2,"green":2,"blue":4})
@@ -138,6 +138,61 @@ class WhiteBalanceTests(unittest.IsolatedAsyncioTestCase):
         next_token = self.begin()
         self.assertEqual(self.wb.session["original"], current)
         self.wb.end(self.owner, next_token)
+
+    async def test_temperature_endpoints_enable_both_whites_and_restore(self):
+        self.light.get_capabilities = lambda: {"rgbaw_backlight":True, "rgb_backlight":True,
+                                               "white_backlight":True, "temperature_backlight":True}
+        self.profile.update(name="Tunable white", channels=["amber","white","red","green","blue"],
+                            matrix=[[25]+self.matrix[0], [20]+self.matrix[1], [15]+self.matrix[2]])
+        self.profile_id = self.wb.profiles.save(self.profile)["id"]
+        for temperature in (3000,4000,5000):
+            self.light.light = copy.deepcopy(self.original)
+            self.light.light["temp"] = temperature
+            original = copy.deepcopy(self.light.light)
+            token = self.begin()
+            self.assertEqual(self.light.light["color"], "amber+white+red+green+blue")
+            self.assertIsNone(self.light.light["temp"])
+            self.assertGreaterEqual(self.light.light["gain"]["amber"], 0)
+            self.assertGreaterEqual(self.light.light["gain"]["white"], 0)
+            self.assertTrue(any(self.light.light["gain"][c] > 0 for c in ("white", "amber")))
+            self.wb.end(self.owner, token)
+            self.assertEqual(self.light.light, original)
+
+    async def test_white_can_switch_off_and_restart_while_other_stays_on(self):
+        self.light.get_capabilities = lambda: {"rgbaw_backlight":True, "rgb_backlight":True, "white_backlight":True}
+        self.light.light.update(color="amber+white+red+green+blue",
+                               gain={"amber":0.1,"white":1,"red":1,"green":1,"blue":1})
+        self.profile.update(name="White endpoints", channels=["amber","white","red","green","blue"],
+                            matrix=[[150,0,20,0,0],[0,20,0,20,0],[0,20,0,0,20]])
+        self.profile_id = self.wb.profiles.save(self.profile)["id"]
+        token = self.begin()
+        self.wb.step(self.owner, token, [180,50,50])
+        self.assertEqual(self.light.light["gain"]["amber"], 0)
+        self.assertGreater(self.light.light["gain"]["white"], 0)
+        self.wb.step(self.owner, token, [30,100,100])
+        self.assertGreaterEqual(self.light.light["gain"]["amber"], 0.1)
+        self.assertTrue(any(self.light.light["gain"][c] > 0 for c in ("white", "amber")))
+
+    async def test_neutral_clipped_gain_is_trimmed_without_pwm_change(self):
+        for scale in (64, 32 * 2**0.5):
+            self.light.light = copy.deepcopy(self.original)
+            self.light.light["gain"]["green"] = 8
+            def pwm(**settings):
+                return {c:{"requested":g*scale, "maximum":255,
+                           "actual":min(255,round(g*scale)), "clipped":g*scale>255}
+                        for c,g in settings["gain"].items()}
+            self.light.get_backlight_pwm_status = pwm
+            token = self.begin()
+            before = pwm(**self.light.light)
+            result = self.wb.step(self.owner, token, [100,100,100])
+            after = pwm(**self.light.light)
+            self.assertTrue(result["done"])
+            self.assertFalse(after["green"]["clipped"])
+            self.assertLess(self.light.light["gain"]["green"],8)
+            self.assertEqual({c:p["actual"] for c,p in before.items()},
+                             {c:p["actual"] for c,p in after.items()})
+            self.assertEqual(self.light.light["gain"]["red"],1)
+            self.wb.end(self.owner, token, commit=True)
 
     async def test_cancel_disconnect_timeout_restore_and_late_steps_fail(self):
         for finish in ("cancel", "disconnect", "timeout"):

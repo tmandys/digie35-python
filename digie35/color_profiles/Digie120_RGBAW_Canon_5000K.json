@@ -1,0 +1,411 @@
+{
+  "schema_version": 1,
+  "name": "Digie120 RGBAW Canon 5000K",
+  "channels": [
+    "amber",
+    "white",
+    "red",
+    "green",
+    "blue"
+  ],
+  "matrix": [
+    [
+      40.924471448330316,
+      33.01226519512796,
+      26.834161366916767,
+      -12.539214381160026,
+      3.940489586368302
+    ],
+    [
+      25.334187740079564,
+      41.56070097354651,
+      -6.559888847584931,
+      26.690245529958226,
+      -2.5362358882648555
+    ],
+    [
+      6.877859185730701,
+      28.588742762031963,
+      -7.853136648146874,
+      -1.066243942545029,
+      59.53713634339033
+    ]
+  ],
+  "units": "preview_rgb_per_channel_gain",
+  "baseline": {
+    "settings": {
+      "color": "amber+white+red+green+blue",
+      "exposure": -0.5,
+      "gain": {
+        "amber": 1,
+        "white": 1,
+        "red": 1,
+        "green": 1,
+        "blue": 1
+      },
+      "temp": null
+    },
+    "rgb": [
+      165.75369056828723,
+      147.2947481404827,
+      167.23766656954643
+    ]
+  },
+  "samples": {
+    "amber": {
+      "low": [
+        156.22930418387202,
+        141.0408775648947,
+        167.0212659787876
+      ],
+      "high": [
+        172.59909276320414,
+        151.17455266092654,
+        169.77240965307988
+      ],
+      "low_level": 0.8,
+      "high_level": 1.2
+    },
+    "white": {
+      "low": [
+        159.0070529372168,
+        137.6742772078942,
+        161.9923149441224
+      ],
+      "high": [
+        172.21195901526798,
+        154.2985575973128,
+        173.42781204893518
+      ],
+      "low_level": 0.8,
+      "high_level": 1.2
+    },
+    "red": {
+      "low": [
+        159.46666432238555,
+        148.54661770468087,
+        170.29460999534493
+      ],
+      "high": [
+        170.20032886915226,
+        145.9226621656469,
+        167.15335533608618
+      ],
+      "low_level": 0.8,
+      "high_level": 1.2
+    },
+    "green": {
+      "low": [
+        169.17994869373305,
+        140.3230904992984,
+        168.66709784694524
+      ],
+      "high": [
+        164.16426294126904,
+        150.99918871128168,
+        168.24060026992723
+      ],
+      "low_level": 0.8,
+      "high_level": 1.2
+    },
+    "blue": {
+      "low": [
+        165.12028255285517,
+        147.73262469063863,
+        153.80303349977729
+      ],
+      "high": [
+        166.6964783874025,
+        146.7181303353327,
+        177.6178880371334
+      ],
+      "low_level": 0.8,
+      "high_level": 1.2
+    }
+  },
+  "verification": [
+    166.18713140365506,
+    147.137878894437,
+    168.06604593451416
+  ],
+  "sampling": {
+    "method": "center_crop_trimmed_mean",
+    "border_fraction": 0.05,
+    "trim_fraction": 0.1,
+    "dimensions": [
+      960,
+      640
+    ],
+    "bounds": [
+      48,
+      32,
+      864,
+      576
+    ]
+  },
+  "preview": {
+    "source": "camera",
+    "interval": 250,
+    "timeout": 3000,
+    "wb_delay": 1000
+  },
+  "camera": {
+    "id": "usb:002,011|Canon EOS R6m2",
+    "model": "Canon EOS R6m2",
+    "profile_id": "ee7c4dff52dc4ca0aa1106f0e05a5152",
+    "white_balance": {
+      "source": "calibration_profile"
+    },
+    "exposure_requirement": "fixed_by_calibration_profile"
+  },
+  "setup": {
+    "board": "GulpExtensionBoard_0103"
+  },
+  "light": {
+    "name": "Digie35",
+    "adapter_class": "GulpManual120Light8xPWMAdapter",
+    "adapter_id": "LGHTBOX",
+    "board_id": "GULP",
+    "version": 106,
+    "serial_number": null
+  },
+  "mode": "amber+white+red+green+blue",
+  "capabilities": {
+    "motorized": false,
+    "flattening": false,
+    "camera_remote_control": true,
+    "external_trigger": true,
+    "white_backlight": true,
+    "ir_backlight": false,
+    "rgb_backlight": true,
+    "rgbaw_backlight": true,
+    "temperature_backlight": true,
+    "backlight_control": true,
+    "jack_detection": false,
+    "preview_backlight": false,
+    "preview_backlight_control": false,
+    "film_sensor": false,
+    "aot_detection": true,
+    "sleep": true,
+    "hot_plug": true,
+    "vision": true
+  },
+  "film": null,
+  "scope": "lightbox",
+  "method": "whole_lightbox",
+  "channel_labels": {
+    "amber": "White 3000 K",
+    "white": "White 5000 K",
+    "red": "Red",
+    "green": "Green",
+    "blue": "Blue"
+  },
+  "isolated_samples": {
+    "amber": {
+      "baseline": [
+        93.66447560105694,
+        58.164097167103705,
+        35.27129193332865
+      ],
+      "low": [
+        76.16814105204638,
+        44.80091276260135,
+        26.424519171196152
+      ],
+      "high": [
+        104.85232117321225,
+        67.0502814811838,
+        41.29462590296685
+      ],
+      "low_level": 0.8,
+      "high_level": 1.2,
+      "settings": {
+        "color": "amber+white+red+green+blue",
+        "exposure": -0.5,
+        "gain": {
+          "amber": 1,
+          "white": 0,
+          "red": 0,
+          "green": 0,
+          "blue": 0
+        },
+        "temp": null
+      },
+      "verification": [
+        93.75926074769173,
+        58.27542037984052,
+        35.271523849711485
+      ]
+    },
+    "white": {
+      "baseline": [
+        94.4889383420574,
+        95.9071287914561,
+        95.18549375583977
+      ],
+      "low": [
+        79.88179799664432,
+        81.5204027809872,
+        81.21928154481428
+      ],
+      "high": [
+        106.60268286230028,
+        107.85979189481544,
+        106.88781024048974
+      ],
+      "low_level": 0.8,
+      "high_level": 1.2,
+      "settings": {
+        "color": "amber+white+red+green+blue",
+        "exposure": -0.5,
+        "gain": {
+          "amber": 0,
+          "white": 1,
+          "red": 0,
+          "green": 0,
+          "blue": 0
+        },
+        "temp": null
+      },
+      "verification": [
+        94.49395761539724,
+        95.89378648287504,
+        95.19823827273366
+      ]
+    },
+    "red": {
+      "baseline": [
+        88.86064672018325,
+        0.39251303587754816,
+        0
+      ],
+      "low": [
+        73.83529834326303,
+        0.6207296407556623,
+        0
+      ],
+      "high": [
+        102.55410349666276,
+        0.16724687624539936,
+        0
+      ],
+      "low_level": 1.2000000000000002,
+      "high_level": 1.7999999999999998,
+      "settings": {
+        "color": "amber+white+red+green+blue",
+        "exposure": -0.5,
+        "gain": {
+          "amber": 0,
+          "white": 0,
+          "red": 1.5,
+          "green": 0,
+          "blue": 0
+        },
+        "temp": null
+      },
+      "verification": [
+        89.64462456337765,
+        0.04480339853783837,
+        0
+      ]
+    },
+    "green": {
+      "baseline": [
+        0.31397794366357556,
+        96.89639700735769,
+        31.57258480436974
+      ],
+      "low": [
+        1.5159796248480404,
+        72.5200779306026,
+        14.924991376394429
+      ],
+      "high": [
+        1.2228205720715744,
+        112.72087314425032,
+        39.87657611043574
+      ],
+      "low_level": 1.2000000000000002,
+      "high_level": 1.7999999999999998,
+      "settings": {
+        "color": "amber+white+red+green+blue",
+        "exposure": -0.5,
+        "gain": {
+          "amber": 0,
+          "white": 0,
+          "red": 0,
+          "green": 1.5,
+          "blue": 0
+        },
+        "temp": null
+      },
+      "verification": [
+        0.1320190288647986,
+        98.4760975421887,
+        33.5155417466234
+      ]
+    },
+    "blue": {
+      "baseline": [
+        13.011951647527285,
+        4.759679369321398,
+        114.84448039008838
+      ],
+      "low": [
+        9.397487098081372,
+        3.3258148888643295,
+        93.58666807323534
+      ],
+      "high": [
+        15.247710139685665,
+        6.117526348045373,
+        128.42750729238878
+      ],
+      "low_level": 0.8,
+      "high_level": 1.2,
+      "settings": {
+        "color": "amber+white+red+green+blue",
+        "exposure": -0.5,
+        "gain": {
+          "amber": 0,
+          "white": 0,
+          "red": 0,
+          "green": 0,
+          "blue": 1
+        },
+        "temp": null
+      },
+      "verification": [
+        12.99150281816081,
+        4.799311116246202,
+        114.24997404545896
+      ]
+    }
+  },
+  "isolated_matrix": [
+    [
+      71.71045030291468,
+      66.80221216413992,
+      47.86467525566624,
+      -0.48859842129411035,
+      14.625557604010735
+    ],
+    [
+      55.62342179645614,
+      65.84847278457063,
+      -0.7558046075171053,
+      67.00132535607958,
+      6.97927864795261
+    ],
+    [
+      37.175266829426754,
+      64.17132173918867,
+      0,
+      41.58597455673554,
+      87.10209804788362
+    ]
+  ],
+  "matrix_context": "local_response_in_reference_mixture",
+  "isolated_matrix_context": "individually_lit_channels_at_recorded_gains",
+  "created_at": "2026-11-08T11:25:33.945141+00:00"
+}

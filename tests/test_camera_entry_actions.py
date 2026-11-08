@@ -10,8 +10,9 @@ from digie35.camera_parameters import camera_value, logical_value
 
 path = Path(__file__).resolve().parents[1] / 'digie35' / 'digie35_server.py'
 tree = ast.parse(path.read_text(encoding='utf-8'))
-names = {'_resolve_logical_parameter', 'run_camera_action', 'enter_camera_profile', 'apply_camera_profile', '_apply_camera_profile_open',
-         '_check_camera_profile_open', '_profile_mode_setting', 'set_camera'}
+names = {'_set_profile_value', '_resolve_logical_parameter', 'run_camera_action', 'enter_camera_profile', 'apply_camera_profile', '_apply_camera_profile_open',
+         '_check_camera_profile_open', '_profile_mode_setting', 'set_camera', 'check_camera_profile',
+         'begin_camera_profile_transaction', 'restore_camera_profile_transaction'}
 methods = [node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name in names]
 ns = {'camera_value': camera_value, 'logical_value': logical_value, 'CameraControlError': RuntimeError, 'PROFILE_ENTRY_ACTIONS': PROFILE_ENTRY_ACTIONS,
       'validate_camera_action_steps': validate_camera_action_steps, 'logging': logging, 're': re,
@@ -69,6 +70,93 @@ for name in names:
 
 
 class EntryTests(unittest.TestCase):
+    def test_calibration_reports_all_mismatches_and_read_errors(self):
+        camera = Fake()
+        profile = {'parameters': {name: {'id': name, 'modes': {
+            'calibration': {'check': True, 'value': value}}}
+            for name, value in [('auto', 0), ('aperture', '4'), ('missing', '100')]}}
+        with self.assertRaises(RuntimeError) as caught:
+            camera.begin_camera_profile_transaction(profile, 'camera')
+        message = str(caught.exception)
+        self.assertIn('auto: actual 1, expected 0', message)
+        self.assertIn("aperture: actual '8', expected '4'", message)
+        self.assertIn("missing: unable to verify (expected '100')", message)
+        self.assertFalse(camera.locked)
+
+    def test_calibration_write_failure_restores_partial_changes(self):
+        camera = Fake()
+        writes = []
+        def write(name, widget):
+            writes.append(name)
+            if name == 'aperture' and camera.values[name] == '4':
+                raise GPhotoError(-1)
+        camera._camera.set_single_config = write
+        profile = {'parameters': {name: {'id': name, 'modes': {
+            'calibration': {'set': True, 'value': value}}}
+            for name, value in [('auto', 0), ('aperture', '4')]}}
+        with self.assertLogs(level='ERROR'):
+            with self.assertRaisesRegex(RuntimeError, r'aperture.*gphoto error -1.*original settings restored'):
+                camera.begin_camera_profile_transaction(profile, 'camera')
+        self.assertEqual(writes, ['auto', 'aperture', 'aperture', 'auto'])
+        self.assertEqual(camera.values['auto'], 1)
+        self.assertEqual(camera.values['aperture'], '8')
+        self.assertFalse(camera.locked)
+
+    def test_profile_attempts_remaining_values_after_busy_failure(self):
+        camera = Fake()
+        writes = []
+        def write(name, widget):
+            writes.append(name)
+            if name == 'auto':
+                raise GPhotoError(-110)
+        camera._camera.set_single_config = write
+        camera.readonly.add('after')
+        profile = {'parameters': {name: {'id': name, 'modes': {'mf': {'set': True, 'value': value}}}
+            for name, value in [('auto', 0), ('aperture', '4'), ('after', 1)]}}
+        with self.assertLogs(level='ERROR'):
+            result = camera.apply_camera_profile(profile, 'camera', 'mf')
+        self.assertEqual(writes, ['auto'] * 21 + ['aperture'])
+        self.assertEqual([item['id'] for item in result['set']], ['aperture'])
+        self.assertEqual([item['id'] for item in result['errors']], ['auto', 'after'])
+        self.assertFalse(camera.locked)
+
+    def test_calibration_and_disconnect_translate_and_restore_concrete_values(self):
+        for mode in ('calibration', 'off'):
+            camera = Fake()
+            camera._match_default_camera_profile = lambda: {'parameters': [{'id': 'exposure_mode',
+                'mapping': {'values': {'M': ['Manual', 'M']}},
+                'camera_parameter': {'id': 'auto', 'choices': ['Manual']}}]}
+            profile = {'parameters': {'mode': {'id': 'exposure_mode', 'kind': 'logical', 'modes': {
+                mode: {'set': True, 'check': True, 'value': 'M'}}}}}
+            if mode == 'off':
+                result = camera.apply_camera_profile(profile, 'camera', mode)
+                self.assertEqual(result['errors'], [])
+                self.assertEqual(camera.values['auto'], 'Manual')
+            else:
+                transaction = camera.begin_camera_profile_transaction(profile, 'camera')
+                self.assertEqual(camera.values['auto'], 'Manual')
+                self.assertEqual(transaction['changes'][0]['id'], 'auto')
+                self.assertEqual(transaction['changes'][0]['applied'], 'Manual')
+                self.assertTrue(transaction['check']['ok'])
+                self.assertTrue(camera.restore_camera_profile_transaction(transaction)['restored'])
+                self.assertEqual(camera.values['auto'], 1)
+
+    def test_disconnect_skips_explicit_and_inherited_checks_but_applies_values(self):
+        camera = Fake()
+        profile = {'parameters': {
+            'auto': {'id': 'auto', 'modes': {'default': {'check': True, 'blocking': True, 'value': 99}}},
+            'aperture': {'id': 'aperture', 'modes': {'off': {'set': True, 'check': True, 'blocking': True, 'value': '4'}}},
+        }}
+        result = camera.apply_camera_profile(profile, 'camera', 'off')
+        self.assertEqual(camera.values['aperture'], '4')
+        self.assertTrue(result['check']['ok'])
+        for key in ('checked', 'mismatches', 'errors', 'blocking'):
+            self.assertEqual(result['check'][key], [])
+        camera.readonly.add('aperture')
+        with self.assertLogs(level='ERROR'):
+            result = camera.apply_camera_profile(profile, 'camera', 'off')
+        self.assertEqual(result['errors'][0]['id'], 'aperture')
+
     def test_check_accepts_every_alias_even_when_choices_only_offer_another(self):
         camera = Fake()
         camera._match_default_camera_profile = lambda: {'parameters': [{'id': 'focus_mode',
@@ -215,12 +303,15 @@ class EntryTests(unittest.TestCase):
             self.assertEqual(camera.events, [('aperture', '2.8')])
             self.assertEqual(next(item['value'] for item in result['metering'] if item['id'] == 'aperture'), '2.8')
 
-    def test_profile_failure_stops_later_steps_and_releases_lock(self):
+    def test_profile_failure_returns_report_and_runs_later_steps(self):
         camera = Fake()
         camera.readonly.add('aperture')
-        with self.assertRaisesRegex(RuntimeError, 'remaining mapping steps'):
-            camera.enter_camera_profile(self.profile(), 'camera-a', 'focus', self.mapping())
-        self.assertEqual(camera.events, [('auto', 0)])
+        with self.assertLogs(level='ERROR'):
+            result = camera.enter_camera_profile(self.profile(), 'camera-a', 'focus', self.mapping())
+        self.assertEqual(camera.events, [('auto', 0), ('after', 1)])
+        self.assertEqual(result['errors'][0]['id'], 'aperture')
+        self.assertFalse(result['check']['ok'])
+        self.assertEqual(next(item['value'] for item in result['metering'] if item['id'] == 'after'), 1)
         self.assertFalse(camera.locked)
         self.assertFalse(camera._capture_in_progress)
 

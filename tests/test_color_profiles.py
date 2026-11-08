@@ -58,6 +58,14 @@ class ProfileTests(unittest.TestCase):
 
 
 class CalibrationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_without_camera_profile_leaves_camera_untouched(self):
+        session = self.calibration.begin(self.owner, "Manual settings", camera_id="camera")
+        self.assertIsNone(session["camera_transaction"])
+        self.calibration.end(self.owner, session["token"])
+        self.assertEqual(self.camera.started, [])
+        self.assertEqual(self.camera.restored, [])
+        self.assertEqual(self.calibration.digitizer.light, self.original)
+
     async def asyncSetUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)

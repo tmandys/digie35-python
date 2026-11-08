@@ -12,6 +12,7 @@
     <link href="tagify.css" rel="stylesheet" type="text/css" />
 	<script type="text/javascript" src="dragsort.js"></script>
     <script src="backlight_profiles.js"></script>
+    <script src="file_templates.js"></script>
     <script src="led_presets.js"></script>
     <script src="white_balance.js"></script>
     <script src="film_browser.js"></script>
@@ -273,7 +274,21 @@
 
         .camera-profile-check-ok { color: #187b2d; }
         .camera-profile-check-bad { color: #b32121; }
+        .backlight-pwm-warning {
+            color: #b45309;
+            display: inline-block;
+            width: 1.5em;
+            flex: 0 0 1.5em;
+            text-align: center;
+            cursor: help;
+            user-select: none;
+        }
+
         .camera-profile-warning { color: #b32121; font-size: 1.3em; cursor: help; }
+        #mf-assist-shoot-modal button:focus {
+            outline: 2px solid currentColor;
+            outline-offset: 0;
+        }
 
         .camera-profile-parameter .parameter-actions {
             display: flex;
@@ -299,10 +314,12 @@
             white-space: nowrap;
         }
 
-        .camera-profile-editor-buttons {
+        .dialog-actions {
             display: flex;
-            gap: 10px;
+            flex-wrap: wrap;
+            align-items: center;
             justify-content: flex-end;
+            gap: 10px;
         }
 
         #camera-mapping-editor-modal .mapping-action-hint {
@@ -312,6 +329,12 @@
         .camera-profile-add-menu {
             position: relative;
         }
+
+        #file-template-editor-modal .modal { max-width: 850px; }
+        #file-template-help { margin: 0.75em 0; font-size: 0.9em; }
+        #file-template-help summary { cursor: pointer; }
+        #file-template-help .reference { max-height: 30vh; overflow-y: auto; padding-right: 0.5em; }
+        #file-template-help li { margin: 0.4em 0; }
 
         .camera-profile-add-menu-items {
             position: absolute;
@@ -1112,7 +1135,7 @@
 
 <body onload="do_onload()">
     <div id="error-box" class="error-box hidden">
-        <div class="error-message" title="Ctrl+C to clear errors">
+        <div class="error-message" title="Ctrl+Shift+Backspace to clear messages">
             <span class="icon">&#x26a0;</span>
             <audio id="error-sound" src="sounds/error.mp3"></audio>
             <span id="error-close" class="close">&times;</span>
@@ -1305,31 +1328,31 @@
                                     <input type="range" id="backlight-white-rng" min="-1" max="1" step="0.01" class="color-range" style="accent-color: white" title="Backlight white LED gain" />
                                     <input type="number" id="backlight-white-num" value="1" min="0.1" max="10" step="0.01" style="width: 7ch" title="Use mouse wheel to change gain. Hold Shift for fine adjustment. Double click to reset" />
                                     <input type="checkbox" id="backlight-white-switch" title="Toggle white LED" />
-                                    <small id="backlight-white-pwm" role="status" style="color: #b45309; display: inline-block; width: 1.5em; flex: 0 0 1.5em; text-align: center"></small>
+                                    <small id="backlight-white-pwm" role="status" class="backlight-pwm-warning"></small>
                                 </div>
                                 <div id="backlight-red-container" class="hidden">
                                     <input type="range" id="backlight-red-rng" min="-1" max="1" step="0.01" class="color-range" style="accent-color: red" title="Backlight red LED gain" />
                                     <input type="number" id="backlight-red-num" value="1" min="0.1" max="10" step="0.01" style="width: 7ch" title="Use mouse wheel to change gain. Hold Shift for fine adjustment. Double click to reset" />
                                     <input type="checkbox" id="backlight-red-switch" title="Toggle red LED" />
-                                    <small id="backlight-red-pwm" role="status" style="color: #b45309; display: inline-block; width: 1.5em; flex: 0 0 1.5em; text-align: center"></small>
+                                    <small id="backlight-red-pwm" role="status" class="backlight-pwm-warning"></small>
                                 </div>
                                 <div id="backlight-green-container" class="hidden">
                                     <input type="range" id="backlight-green-rng" min="-1" max="1" step="0.01" class="color-range" style="accent-color: green" title="Backlight green LED gain" />
                                     <input type="number" id="backlight-green-num" value="1" min="0.1" max="10" step="0.01" style="width: 7ch" title="Use mouse wheel to change gain. Hold Shift for fine adjustment. Double click to reset" />
                                     <input type="checkbox" id="backlight-green-switch" title="Toggle green LED" />
-                                    <small id="backlight-green-pwm" role="status" style="color: #b45309; display: inline-block; width: 1.5em; flex: 0 0 1.5em; text-align: center"></small>
+                                    <small id="backlight-green-pwm" role="status" class="backlight-pwm-warning"></small>
                                 </div>
                                 <div id="backlight-blue-container" class="hidden">
                                     <input type="range" id="backlight-blue-rng" min="-1" max="1" step="0.01" class="color-range" style="accent-color: blue" title="Backlight blue LED gain" />
                                     <input type="number" id="backlight-blue-num" value="1" min="0.1" max="10" step="0.01" style="width: 7ch" title="Use mouse wheel to change gain. Hold Shift for fine adjustment. Double click to reset." />
                                     <input type="checkbox" id="backlight-blue-switch" title="Toggle blue LED" />
-                                    <small id="backlight-blue-pwm" role="status" style="color: #b45309; display: inline-block; width: 1.5em; flex: 0 0 1.5em; text-align: center"></small>
+                                    <small id="backlight-blue-pwm" role="status" class="backlight-pwm-warning"></small>
                                 </div>
                                 <div id="backlight-amber-container" class="hidden">
                                     <input type="range" id="backlight-amber-rng" min="-1" max="1" step="0.01" class="color-range" style="accent-color: rgb(253, 246, 230)" title="Backlight amber LED gain" />
                                     <input type="number" id="backlight-amber-num" value="1" min="0.1" max="10" step="0.01" style="width: 7ch" title="Use mouse wheel to change gain. Hold Shift for fine adjustment. Double click to reset" />
                                     <input type="checkbox" id="backlight-amber-switch" title="Toggle amber LED" />
-                                    <small id="backlight-amber-pwm" role="status" style="color: #b45309; display: inline-block; width: 1.5em; flex: 0 0 1.5em; text-align: center"></small>
+                                    <small id="backlight-amber-pwm" role="status" class="backlight-pwm-warning"></small>
                                 </div>
                             </div>
                         </div>
@@ -1344,7 +1367,7 @@
                 </div>
                 <fieldset id="capture-fieldset">
                     <div class="control-set">
-                        <div id="camera-profile-mode" class="centered-btn vertical-spacer">
+                        <div id="camera-profile-mode" class="centered-btn vertical-spacer" hidden>
                             <label for="camera-profile-mode-mf" title="Apply the MF profile for manual-focus scanning. (Alt+1)" accesskey="1"><input type="radio" id="camera-profile-mode-mf" name="camera-profile-mode" value="mf" checked onchange="cameraProfiles.applySelectedMode()"> MF</label>
                             <label for="camera-profile-mode-af" title="Apply the AF profile for autofocus scanning. (Alt+2)" accesskey="2"><input type="radio" id="camera-profile-mode-af" name="camera-profile-mode" value="af" onchange="cameraProfiles.applySelectedMode()"> AF</label>
                             <label for="camera-profile-mode-focus" title="Apply the MF Assist profile for manual focusing; typically MF with a wider aperture. (Alt+3)" accesskey="3"><input type="radio" id="camera-profile-mode-focus" name="camera-profile-mode" value="focus" onchange="cameraProfiles.applySelectedMode()"> MF Assist</label>
@@ -1586,6 +1609,64 @@
                 </div>
             </div>
         </div>
+        <div id="file-template-editor-modal" class="modal-overlay">
+            <div class="modal" style="width: min(850px, 95vw)">
+                <div class="header"><span id="file-template-editor-title" class="title">File template</span><button class="close">&times;</button></div>
+                <div class="content">
+                    <small id="file-template-hint" class="hint">Paste a YAML template here, or use Copy to customize an existing one. <code>name</code> sets its display name. Fields under <code>parts</code> define the filename and optional controls in Film or Capture.</small>
+                    <details id="file-template-help">
+                        <summary>Quick reference</summary>
+                        <div class="reference">
+                            <p><strong>Filename and controls</strong></p>
+                            <ul>
+                                <li><code>parts</code> maps field IDs to definitions. Parts form the filename in YAML order. Omit folder paths and the file extension; the extension is added automatically.</li>
+                                <li>Each field has a <code>type</code>. Its optional <code>name</code> is its GUI label; <code>description</code> is its tooltip.</li>
+                                <li><code>editable: true</code> (default) or <code>editable: film</code> shows a field in Film; <code>editable: capture</code> places it in Capture. <code>editable: false</code> uses a fixed or automatic value without a control.</li>
+                                <li><code>prefix</code> and <code>suffix</code> surround a nonempty value, e.g. <code>suffix: "_"</code>. <code>required: false</code> allows an empty filename part. <code>enabled: false</code> skips the field.</li>
+                            </ul>
+                            <p><strong>Field types</strong></p>
+                            <ul>
+                                <li><code>string</code>: text from <code>value</code> or user input. Supports <code>{project_id}</code>, <code>{film_id}</code>, <code>{camera_filename}</code> (without extension) and available field values, e.g. <code>{film_type}</code>. <code>regex</code> checks the whole value; <code>max_length</code> limits its length.</li>
+                                <li><code>number</code>: integer with optional <code>min</code>, <code>max</code> and <code>digits</code> for zero padding. Set explicit bounds when needed.</li>
+                                <li><code>counter</code>: finds the first unused number at or above the starting value in the current film. Needs a <code>regex</code> whose first capture group extracts the number from existing filenames, e.g. <code>regex: '_(\d+)$'</code> for a trailing counter. Supports <code>min</code> (default 1), <code>value</code> and <code>digits</code>.</li>
+                                <li><code>datetime</code>: date/time with <code>format</code>, e.g. <code>"%Y%m%d-%H%M%S"</code>. Non-editable fields use the current time. In editable fields, enter <code>NOW</code> for the current time or enter literal text.</li>
+                                <li><code>enum</code>: dropdown with a <code>values</code> list. Each item has a text <code>value</code> and optional display <code>name</code>. Quote numeric-looking values, e.g. <code>value: "135"</code>.</li>
+                                <li><code>bool</code>: checkbox. <code>true_value</code> and <code>false_value</code> define its filename text (default 1 and 0).</li>
+                            </ul>
+                            <p><strong>Optional behavior</strong></p>
+                            <ul>
+                                <li><code>if: "film_type == 'NEG'"</code> includes a part only when its condition is true. Expressions use field IDs as variables. Put calculated fields before fields that reference them.</li>
+                                <li><code>used_in_pattern: false</code> keeps a field for controls or conditions without adding it to the filename. If no active part contributes to the pattern, normal camera-name/timestamp naming is used.</li>
+                                <li><code>multi: true</code> enables template queue controls for preparing values for multiple frames.</li>
+                                <li>Top-level <code>effects</code> entries can have an <code>if</code> condition and an <code>actions</code> list. An action with <code>type: set</code> sets an <code>entity</code> to a <code>value</code>: <code>led</code>, <code>preset</code>, <code>autoinc</code>, or preview <code>invert</code>, <code>flip</code>, <code>rotate</code> (0, 90, 180, 270). Actions apply when the selected template is evaluated in the GUI.</li>
+                            </ul>
+                            <p><strong>Examples:</strong> In the Built-in list, open <em>Extended prefix</em> for simple naming, <em>Extended example</em> for conditions and counters, or <em>Set LED and preset</em> for actions. Use Copy to make your own version.</p>
+                            <p>Use spaces for YAML indentation and <code>#</code> for comments. Save checks syntax, basic structure and field types; check the resulting filename and controls after selecting the template.</p>
+                        </div>
+                    </details>
+                    <label for="file-template-yaml" accesskey="Y"><u>Y</u>AML</label>
+                    <textarea id="file-template-yaml" spellcheck="false" style="display:block; width:100%; box-sizing:border-box; height:55vh; font-family:monospace; white-space:pre; overflow:auto" aria-describedby="file-template-hint file-template-editor-status"></textarea>
+                    <small id="file-template-editor-status" class="hint" role="status" aria-live="polite"></small>
+                    <div class="dialog-actions" style="margin-top: 1em">
+                        <button id="file-template-save" type="button" onclick="fileTemplates.save()">Save</button>
+                        <button id="file-template-cancel" type="button" onclick="close_modal()">Cancel</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <div id="file-template-delete-modal" class="modal-overlay">
+            <div class="modal">
+                <div class="header"><span class="title">Delete file template</span><button class="close">&times;</button></div>
+                <div class="content">
+                    <p>Delete template <strong id="file-template-delete-name"></strong>?</p>
+                    <small id="file-template-delete-status" class="hint" role="status" aria-live="polite"></small>
+                    <div class="dialog-actions">
+                        <button id="file-template-delete-cancel" type="button" onclick="close_modal()">Cancel</button>
+                        <button id="file-template-delete-confirm" type="button" onclick="fileTemplates.confirmDelete()">Delete</button>
+                    </div>
+                </div>
+            </div>
+        </div>
         <div id="camera-profile-modal" class="modal-overlay">
             <div class="modal">
                 <div class="header"><span class="title">Camera profiles</span><button class="close" onclick="close_modal()">&times;</button></div>
@@ -1593,8 +1674,8 @@
                     <div class="form-group vertical-spacer"><div class="input-row">
                         <label for="camera-profile-list" accesskey="p"><u>P</u>rofile</label>
                         <select id="camera-profile-list" style="flex:1; min-width:0" onchange="cameraProfiles.selectionChanged()"><option value="" selected>No profile</option></select>
-                        <div class="camera-profile-add-menu">
-                            <button type="button" onclick="cameraProfiles.toggleAddMenu()">Add &#9660;</button>
+                        <div class="camera-profile-add-menu" onfocusout="if (!this.contains(event.relatedTarget)) cameraProfiles.closeAddMenu()" onkeydown="cameraProfiles.addMenuKeydown(event)">
+                            <button id="camera-profile-add-toggle" type="button" aria-expanded="false" aria-controls="camera-profile-add-menu-items" onclick="cameraProfiles.toggleAddMenu()">Add &#9660;</button>
                             <div id="camera-profile-add-menu-items" class="camera-profile-add-menu-items" hidden>
                                 <button type="button" onclick="cameraProfiles.addFromDefaults()">New from scan defaults</button>
                                 <button type="button" id="camera-profile-copy" onclick="cameraProfiles.copySelectedProfile()" disabled>Copy selected profile</button>
@@ -1627,30 +1708,30 @@
                     <div id="camera-profile-editor">
                         <div class="form-group vertical-spacer"><div class="input-row">
                             <label for="camera-profile-name" accesskey="n">Profile <u>n</u>ame</label>
-                            <input id="camera-profile-name" type="text" maxlength="100" autocomplete="off" style="flex:1; min-width:0" placeholder="Enter profile name..." oninput="if (cameraProfiles.draft) cameraProfiles.draft.name = this.value" />
+                            <input id="camera-profile-name" title="Name used to identify this saved camera profile." type="text" maxlength="100" autocomplete="off" style="flex:1; min-width:0" placeholder="Enter profile name..." oninput="if (cameraProfiles.draft) cameraProfiles.draft.name = this.value" />
                         </div></div>
                         <div class="form-group vertical-spacer"><div class="input-row">
                             <label>Mode</label>
                             <div class="camera-profile-modes" role="tablist" aria-label="Camera profile mode">
-                                <button type="button" data-mode="default" onclick="cameraProfiles.selectMode('default')">Default</button>
-                                <button type="button" data-mode="af" onclick="cameraProfiles.selectMode('af')">AF</button>
-                                <button type="button" data-mode="mf" onclick="cameraProfiles.selectMode('mf')">MF</button>
-                                <button type="button" data-mode="focus" onclick="cameraProfiles.selectMode('focus')">MF Assist</button>
-                                <button type="button" data-mode="calibration" onclick="cameraProfiles.selectMode('calibration')">Calibration</button>
-                                <button type="button" data-mode="off" onclick="cameraProfiles.selectMode('off')">Disconnect</button>
-                                <button type="button" data-mode="metering" onclick="cameraProfiles.selectMode('metering')">Metering</button>
+                                <button type="button" data-mode="default" title="Shared settings inherited by modes without an override." onclick="cameraProfiles.selectMode('default')">Default</button>
+                                <button type="button" data-mode="af" title="Settings used in Autofocus mode." onclick="cameraProfiles.selectMode('af')">AF</button>
+                                <button type="button" data-mode="mf" title="Settings used in Manual Focus mode." onclick="cameraProfiles.selectMode('mf')">MF</button>
+                                <button type="button" data-mode="focus" title="Temporary focusing settings used in MF Assist." onclick="cameraProfiles.selectMode('focus')">MF Assist</button>
+                                <button type="button" data-mode="calibration" title="Temporary settings for LED calibration; previous settings are restored afterwards." onclick="cameraProfiles.selectMode('calibration')">Calibration</button>
+                                <button type="button" data-mode="off" title="Settings applied before disconnecting the camera." onclick="cameraProfiles.selectMode('off')">Disconnect</button>
+                                <button type="button" data-mode="metering" title="Choose displayed camera values and their order for all modes." onclick="cameraProfiles.selectMode('metering')">Metering</button>
                             </div>
                         </div><small class="hint">Default is shared by every state. AF and MF are used for normal scanning; MF Assist is the temporary f/2.8 manual-focusing state; Calibration is applied temporarily while measuring the backlight and then restored; Disconnect is applied before the camera is deselected. Each state contains only values that override Default.</small></div>
                         <div class="form-group vertical-spacer"><div class="input-row">
                             <label for="camera-profile-add-parameter" accesskey="a"><u>A</u>dd parameter</label>
-                            <select id="camera-profile-add-parameter" style="flex:1; min-width:0"></select>
-                            <button id="camera-profile-add-button" type="button" onclick="cameraProfiles.addParameter()">Add</button>
+                            <select id="camera-profile-add-parameter" title="Choose a portable general parameter or a camera-specific parameter. General parameters can be configured offline." style="flex:1; min-width:0"></select>
+                            <button id="camera-profile-add-button" title="Add the selected parameter to this mode." type="button" onclick="cameraProfiles.addParameter()">Add</button>
                         </div><small id="camera-profile-camera-info" class="hint"></small></div>
-                        <div class="input-row"><button id="camera-profile-check-button" type="button" onclick="cameraProfiles.checkDraft()">Check current mode</button><button type="button" onclick="cameraProfiles.refreshCameraConfig()">Refresh camera parameters</button></div>
+                        <div class="input-row"><button id="camera-profile-check-button" title="Read the camera and verify enabled checks for this tab without applying values or taking a photo." type="button" onclick="cameraProfiles.checkDraft()">Check current mode</button><button type="button" title="Reload current values, choices and read-only state from the camera." onclick="cameraProfiles.refreshCameraConfig()">Refresh camera parameters</button></div>
                         <div id="camera-profile-parameters" class="vertical-spacer"></div>
-                        <div class="input-row camera-profile-editor-buttons">
-                            <button type="button" onclick="cameraProfiles.saveChanges()">Save changes</button>
-                            <button type="button" onclick="cameraProfiles.cancelEdit()">Cancel</button>
+                        <div class="dialog-actions">
+                            <button type="button" title="Save this profile without applying it to the camera." onclick="cameraProfiles.saveChanges()">Save changes</button>
+                            <button type="button" title="Discard unsaved profile changes." onclick="cameraProfiles.cancelEdit()">Cancel</button>
                         </div><small id="camera-profile-editor-status" class="hint" role="status" aria-live="polite"></small>
                     </div>
                 </div>
@@ -1661,7 +1742,7 @@
                 <div class="header"><span class="title">Delete camera profile</span><button class="close" onclick="cameraProfiles.cancelDelete()">&times;</button></div>
                 <div class="content">
                     <p>Delete profile <strong id="camera-profile-delete-name"></strong>?</p>
-                    <div class="input-row camera-profile-editor-buttons">
+                    <div class="dialog-actions">
                         <button type="button" onclick="cameraProfiles.cancelDelete()">Cancel</button>
                         <button type="button" onclick="cameraProfiles.confirmDelete()">Delete</button>
                     </div>
@@ -1688,7 +1769,7 @@
                             <div class="input-row" data-mapping-edit><label for="camera-mapping-add-step" accesskey="a"><u>A</u>dd step</label><select id="camera-mapping-add-step" style="flex:1"><option value="set">Set camera parameter</option><option value="delay">Wait</option></select><button type="button" onclick="cameraMappings.addStep()">Add</button></div>
                         </div>
                         <div class="camera-profile-parameter">
-                            <div class="input-row camera-profile-editor-buttons"><button type="button" data-mapping-edit onclick="cameraMappings.save()">Save changes</button><button id="camera-mapping-editor-close" type="button" onclick="cameraMappings.cancel()">Cancel</button></div>
+                            <div class="dialog-actions"><button type="button" data-mapping-edit onclick="cameraMappings.save()">Save changes</button><button id="camera-mapping-editor-close" type="button" onclick="cameraMappings.cancel()">Cancel</button></div>
                         </div>
                     </div>
                 </div>
@@ -1699,7 +1780,7 @@
                 <div class="header"><span class="title">Delete camera mapping</span><button class="close" onclick="cameraMappings.cancelDelete()">&times;</button></div>
                 <div class="content">
                     <p>Delete mapping <strong id="camera-mapping-delete-name"></strong>?</p>
-                    <div class="input-row camera-profile-editor-buttons">
+                    <div class="dialog-actions">
                         <button type="button" onclick="cameraMappings.cancelDelete()">Cancel</button>
                         <button type="button" onclick="cameraMappings.confirmDelete()">Delete</button>
                     </div>
@@ -1797,6 +1878,29 @@
             </div>
         </div>
 
+        <div id="mf-assist-shoot-modal" class="modal-overlay">
+            <div class="modal">
+                <div class="header"><span class="title">Shoot in MF Assist?</span><button class="close" onclick="close_modal()">&times;</button></div>
+                <div class="content">
+                    <p>MF Assist is active. Aperture and other camera settings may be configured for focusing.</p>
+                    <p>Do you really want to shoot with these settings?</p>
+                    <div class="dialog-actions">
+                        <button id="mf-assist-shoot-confirm" type="button" onclick="confirm_mf_assist_shoot()">Shoot anyway</button>
+                        <button id="mf-assist-shoot-cancel" type="button" onclick="close_modal()">Cancel</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <div id="capture-blocked-modal" class="modal-overlay">
+            <div class="modal">
+                <div class="header"><span class="title">Cannot shoot</span><button class="close" onclick="close_modal()">&times;</button></div>
+                <div class="content">
+                    <p>Camera settings do not match the profile. Correct the following settings before shooting.</p>
+                    <ul id="capture-blocked-issues"></ul>
+                    <div class="dialog-actions"><button type="button" onclick="close_modal()">Cancel</button></div>
+                </div>
+            </div>
+        </div>
         <div id="capture-warning-modal" class="modal-overlay">
             <div class="modal">
                 <div class="header">
@@ -1873,11 +1977,15 @@
                     <div class="form-group vertical-spacer">
                         <div class="input-row">
                             <label for="file-template-list" accesskey="t">File <u>t</u>emplate</label>
-                            <select id="file-template-list" name="template_id" style="width:20ch" onchange="sendCommand('GET_TEMPLATE', [this.id])">
+                            <select id="file-template-list" name="template_id" style="width:20ch" onchange="fileTemplates.selectionChanged(); sendCommand('GET_TEMPLATE', [this.id])">
                                 <option value="" selected>--default--</option>
                             </select>
+                            <button type="button" onclick="fileTemplates.open('new')">New</button>
+                            <button type="button" id="file-template-copy" onclick="fileTemplates.open('copy')" disabled>Copy</button>
+                            <button type="button" id="file-template-edit" onclick="fileTemplates.open('edit')" disabled>View</button>
+                            <button type="button" id="file-template-delete" onclick="fileTemplates.remove()" disabled>Delete</button>
                         </div>
-                        <small class="hint">Define the pattern used for image file naming. Additionally, control values can trigger side effects such as LED behaviour or <i>Preset</i> selection. Recipies are defined at server-side</small>
+                        <small class="hint">Define the pattern used for image file naming. Additionally, control values can trigger side effects such as LED behaviour or <i>Preset</i> selection. Templates are stored on the server. Built-in templates are read-only; use Copy to customize one</small>
                     </div>
                     <div class="form-group vertical-spacer">
                         <div class="input-row">
@@ -2474,7 +2582,13 @@
             elem.selectedIndex < 0 || elem.options[elem.selectedIndex].disabled;
         const mapping = window.cameraMappings?.selected?.();
         const camera_mode_busy = Boolean(window.camera_capture_in_progress || window.camera_action_in_progress);
-        document.querySelectorAll("input[name='camera-profile-mode']").forEach(button => button.disabled = camera_mode_busy);
+        const has_camera_profile = Boolean(window.cameraProfiles?.selected?.());
+        document.getElementById("camera-profile-mode").hidden = !has_camera_profile;
+        document.querySelectorAll("input[name='camera-profile-mode']").forEach(button => {
+            const action = button.value === "af" ? "enter_af" : "enter_mf";
+            const available = Boolean(mapping?.actions?.[action]?.steps?.length);
+            button.disabled = camera_mode_busy || !has_camera_profile || !available;
+        });
         const focus_actions = document.getElementById("camera-focus-actions");
         const focus_action_base_disabled = !connected || !abilities || camera_list.value == "" || camera_mode_busy;
         let focus_action_available = false;
@@ -2496,6 +2610,8 @@
     }
 
     function adjust_adapter(data) {
+        // Camera notifications contain only part of the adapter state.
+        data = {...(window.last_adapter_data || {}), ...data};
         if (typeof data.capturing !== "undefined") {
             window.camera_capture_in_progress = Boolean(data.capturing);
         }
@@ -2511,9 +2627,7 @@
         if (update) {
             function adjust_class(prefix, dir, value, class_name = "current-action") {
                 const elem = get_adapter_button(prefix, dir);
-                if (value != elem.classList.contains(class_name)) {
-                    elem.classList.toggle(class_name);
-                }
+                elem.classList.toggle(class_name, Boolean(value));
             }
             adjust_class("insert", "", data.action=="LEAD_IN" && (data.movement != 0));
             adjust_class("insert", "", data.film_inserted, "pre-action");
@@ -3203,6 +3317,8 @@
                                     list.push({"id": key, "name": value});
                                 }
                                 update_select_options("file-template-list", list, "id", "name");
+                                fileTemplates.groupOptions();
+                                fileTemplates.selectionChanged();
                             }
                             if (data.cmd == "LIST_CAMERA_PROFILES" || data.cmd == "SAVE_CAMERA_PROFILE" || data.cmd == "DELETE_CAMERA_PROFILE") {
                                 cameraProfiles.receive(data.payload);
@@ -3246,6 +3362,21 @@
                                     window.last_project_list_idx = null;
                                 }
                             } else if (data.cmd == "CAPTURE") {
+                                if (data.payload.camera_profile_check) cameraProfiles.receiveApply({check: data.payload.camera_profile_check});
+                                if (data.payload.blocked) {
+                                    window.stop_multicapture = true;
+                                    window.camera_capture_in_progress = false;
+                                    const issues = document.getElementById("capture-blocked-issues");
+                                    issues.replaceChildren();
+                                    for (const item of data.payload.camera_profile_check.blocking) {
+                                        const row = document.createElement("li");
+                                        row.textContent = `${item.label || item.id}: expected ${item.expected}; ${item.error ? `unable to verify: ${item.error}` : `actual ${item.actual}`}`;
+                                        issues.append(row);
+                                    }
+                                    if (get_modal()?.id !== "capture-blocked-modal") show_modal("capture-blocked-modal");
+                                    adjust();
+                                    return;
+                                }
                                 picture_taken(data.payload);
                                 window.download_in_progress = true;
                                 update_battery(data.payload.battery);
@@ -3534,6 +3665,7 @@
         delete window.control_socket;
         update_status_info("", "", true);
         adjust();
+        window.last_adapter_data = undefined;
         adjust_adapter({});
     }
 
@@ -3664,6 +3796,7 @@
 
     function close_modal() {
         const elem = get_modal();
+        if (["file-template-editor-modal", "file-template-delete-modal"].includes(elem?.id) && fileTemplates.pending) return;
         if (["film-delete-modal", "film-move-modal"].includes(elem?.id) && typeof filmBrowser !== "undefined" && filmBrowser.pending) return;
         if (elem?.id === "backlight-calibration-modal" && backlightProfiles.running) {
             backlightProfiles.cancel();
@@ -5523,6 +5656,7 @@
                 localStorage.setItem("control.camera.profile", selected?.id || "");
                 this.syncMode();
                 this.renderMetering();
+                adjust();
             },
             checkDraft() {
                 if (!this.draft) return;
@@ -5545,9 +5679,18 @@
             toggleAddMenu() {
                 const menu = document.getElementById("camera-profile-add-menu-items");
                 menu.hidden = !menu.hidden;
+                document.getElementById("camera-profile-add-toggle").ariaExpanded = String(!menu.hidden);
             },
             closeAddMenu() {
                 document.getElementById("camera-profile-add-menu-items").hidden = true;
+                document.getElementById("camera-profile-add-toggle").ariaExpanded = "false";
+            },
+            addMenuKeydown(event) {
+                if (event.key !== "Escape" || document.getElementById("camera-profile-add-menu-items").hidden) return;
+                event.preventDefault();
+                event.stopPropagation();
+                this.closeAddMenu();
+                document.getElementById("camera-profile-add-toggle").focus();
             },
             openDraft() {
                 this.closeAddMenu();
@@ -5709,6 +5852,7 @@
                     const checkbox = document.createElement("input");
                     checkbox.type = "checkbox";
                     checkbox.checked = Boolean(parameter.display);
+                    checkbox.title = "Show this parameter in the metering display in every mode. This does not set or verify its value.";
                     checkbox.onchange = () => parameter.display = checkbox.checked;
                     label.append(checkbox, ` ${parameter.label || parameter.id} (${parameter.id})`);
                     row.append(label);
@@ -5733,7 +5877,7 @@
                 document.querySelectorAll(".camera-profile-modes button").forEach(button => button.classList.toggle("active", button.dataset.mode === this.mode));
                 this.populateParameterCatalog();
                 document.getElementById("camera-profile-add-button").parentElement.style.display = this.mode === "metering" ? "none" : "";
-                document.getElementById("camera-profile-check-button").hidden = this.mode === "metering";
+                document.getElementById("camera-profile-check-button").hidden = ["metering", "off"].includes(this.mode);
                 document.getElementById("camera-profile-camera-info").textContent = this.cameraConfig
                     ? `${this.cameraConfig.camera.model || "Camera"}: values and writable state come from gphoto2.`
                     : "General parameters can be edited without a camera. Translation is resolved when a camera is connected.";
@@ -5812,12 +5956,13 @@
                     }
                 }
                 value.value = setting.value ?? item?.value ?? "";
+                value.title = "Target value used by Set and verification. General parameters are translated for the connected camera.";
                 value.disabled = Boolean(inherited);
                 value.onchange = () => { setting.value = value.value; };
                 inputRow.append(value);
                 const actions = document.createElement("div");
                 actions.className = "parameter-action-buttons";
-                ["set", "check"].forEach(action => {
+                ["set"].forEach(action => {
                     const checkbox = document.createElement("input");
                     checkbox.type = "checkbox";
                     checkbox.checked = Boolean(setting[action]);
@@ -5828,20 +5973,44 @@
                     };
                     const checkboxLabel = document.createElement("label");
                     checkboxLabel.textContent = action === "set" ? "Set" : "Check";
+                    checkboxLabel.title = "Apply this value when entering this profile mode. This does not enable verification. Read-only parameters cannot be set.";
                     checkboxLabel.style.width = "auto";
                     checkboxLabel.prepend(checkbox);
                     actions.append(checkboxLabel);
                 });
+                const verification = document.createElement("select");
+                const calibration = this.mode === "calibration";
+                verification.style.width = calibration ? "11ch" : "8ch";
+                verification.style.minWidth = "0";
+                verification.style.flex = "0 0 auto";
+                verification.title = "Verification: Off — do not check. Warn — report a mismatch or read error. Block — also prevent shooting if verification fails. Checked when applying the profile and before shooting in the active mode; verification never interrupts the profile-entry sequence.";
+                verification.setAttribute("aria-label", "Parameter verification");
+                verification.replaceChildren(new Option("Off", "off"), new Option("Warn", "warn"), new Option("Block", "block"));
+                verification.value = setting.check ? (setting.blocking ? "block" : "warn") : "off";
+                if (calibration) {
+                    verification.replaceChildren(new Option("Off", "off"), new Option("Required", "required"));
+                    verification.value = setting.check ? "required" : "off";
+                    verification.title = "Off — do not verify. Required — calibration cannot start if the value differs or cannot be read; the application attempts to restore the original settings. Default checks inherited by Calibration are also required.";
+                }
+                verification.disabled = Boolean(inherited);
+                verification.onchange = () => {
+                    setting.check = verification.value !== "off";
+                    setting.blocking = verification.value === "block";
+                    this.checkReport = null;
+                };
+                if (this.mode !== "off") actions.append(verification);
                 if (inherited) {
                     const override = document.createElement("button");
                     override.type = "button";
                     override.textContent = "Override";
+                    override.title = "Copy the Default setting into this mode so it can be edited independently.";
                     override.onclick = () => this.createOverride(key);
                     actions.append(override);
                 } else {
                     const remove = document.createElement("button");
                     remove.type = "button";
                     remove.textContent = "Delete";
+                    remove.title = "Remove this mode's setting. Other modes keep their settings; removing an override restores inheritance from Default.";
                     remove.onclick = () => this.removeParameter(key);
                     actions.append(remove);
                 }
@@ -6159,7 +6328,7 @@
             "focus-far-3": { action: () => cameraMappings.runAction("focus_far_3") },
 
             "shoot": {
-                "action": function(dir) {
+                "action": function(dir, mfAssistConfirmed = false) {
                     if (window.capabilities.motorized) {
 						sendCommandM("STOP");
 					}
@@ -6194,6 +6363,11 @@
                     } else {
                         window.focus_warning.adapter = window.current_adapter;
                     }
+                    if (window.cameraProfiles?.selected() && window.cameraProfiles.selectedMode() === "focus" && !mfAssistConfirmed) {
+                        if (get_modal()?.id !== "mf-assist-shoot-modal") show_modal("mf-assist-shoot-modal");
+                        document.getElementById("mf-assist-shoot-confirm").focus();
+                        return;
+                    }
                     window.stop_multicapture = false;
                     const shoot_mode = document.getElementById("shoot-mode-list").value.split("|");
                     if (shoot_mode[0] == "capture") {
@@ -6205,7 +6379,10 @@
                     params.preset = document.getElementById("preset-list").value;
                     params.save_preview = document.getElementById("save-preview-cb").checked;
                     const profile = window.cameraProfiles?.selected?.();
-                    if (profile) params.camera_profile_id = profile.id;
+                    if (profile) {
+                        params.camera_profile_id = profile.id;
+                        params.camera_profile_mode = window.cameraProfiles.selectedMode();
+                    }
                     params.negative = document.getElementById("stream-invert-cb").checked;
                     params.flipped = document.getElementById("stream-flip-cb").checked;
                     const val = get_radio_button_value("stream-rotate");
@@ -6224,6 +6401,12 @@
             },
         };
 
+
+        window.confirm_mf_assist_shoot = function() {
+            if (get_modal()?.id !== "mf-assist-shoot-modal") return;
+            close_modal();
+            if (!document.getElementById("shoot-btn").disabled) window.adapter_buttons.shoot.action("", true);
+        };
 
         function do_adapter_onclick(obj) {
             if (window.sticky_mouse == event.currentTarget.id) {
@@ -6562,11 +6745,6 @@
                     btn = "flatten-2f";
                 }
                 break;
-            case "KeyC":
-                if (event.ctrlKey) {
-                    update_status_info("", "", true);
-                }
-                break;
             //case "Numpad0": seems does not get shift key info
             case "KeyX":
                 if (event.shiftKey) {
@@ -6592,8 +6770,13 @@
                 }
                 break;
             case "ArrowLeft":
-            if (event.ctrlKey && event.shiftKey) {
+                if (event.ctrlKey && event.shiftKey) {
                     btn = "moveby-1b";
+                }
+                break;
+            case "Backspace":
+                if (event.ctrlKey && event.shiftKey) {
+                    update_status_info("", "", true);
                 }
                 break;
             }

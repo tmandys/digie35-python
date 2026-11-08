@@ -169,17 +169,19 @@ class BacklightCalibration:
         if self.session:
             raise ValueError("A backlight calibration is already running")
         name = self.profiles.check_name(name)["name"]
-        if not camera_profile or not camera_id:
-            raise ValueError("Select a camera and a calibration camera profile before calibration")
-        if self.camera is None:
+        if not camera_id:
+            raise ValueError("Select a camera before calibration")
+        if camera_profile is not None and self.camera is None:
             raise ValueError("Camera calibration profiles are not available")
-        camera_transaction = self.camera.begin_camera_profile_transaction(camera_profile, camera_id, "calibration")
+        camera_transaction = (self.camera.begin_camera_profile_transaction(camera_profile, camera_id, "calibration")
+                              if camera_profile is not None else None)
         try:
             return self._begin(owner, name, isolated, camera_transaction)
         except Exception:
-            restore = self.camera.restore_camera_profile_transaction(camera_transaction)
-            if not restore["restored"]:
-                logging.getLogger().warning(restore["warning"])
+            if camera_transaction is not None:
+                restore = self.camera.restore_camera_profile_transaction(camera_transaction)
+                if not restore["restored"]:
+                    logging.getLogger().warning(restore["warning"])
             raise
 
     def _begin(self, owner, name, isolated, camera_transaction):

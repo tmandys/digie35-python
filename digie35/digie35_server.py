@@ -59,6 +59,7 @@ import stat
 import errno
 import digie35.mjpgserver as mjpgserver
 from digie35.storage import LocalStorage, default_storage_directory
+from digie35.file_templates import FileTemplates
 from digie35.color_profiles import ColorProfiles, BacklightCalibration
 from digie35.white_balance import WhiteBalance
 from digie35.led_presets import LedPresets
@@ -538,6 +539,9 @@ class CameraWrapper:
     def _check_camera_profile_open(self, profile, mode):
         report = {"profile_id": profile.get("id"), "profile_name": profile.get("name", ""),
                   "mode": mode, "checked": [], "mismatches": [], "errors": []}
+        if mode == "off":
+            # Disconnect restores settings; inherited checks must not verify them.
+            return dict(report, ok=True, blocking=[])
         for parameter in profile.get("parameters", {}).values():
             setting = self._profile_mode_setting(parameter, mode)
             if not setting or not setting.get("check"):
@@ -591,6 +595,19 @@ class CameraWrapper:
             self._close_camera()
             self._release_capture_lock("profile_apply")
 
+    def _set_profile_value(self, name, widget, value, mode):
+        """Retry busy responses only for absolute profile settings."""
+        for attempt in range(21):
+            widget.set_value(value)
+            try:
+                self._camera.set_single_config(name, widget)
+                return
+            except gp.GPhoto2Error as error:
+                if error.code != gp.GP_ERROR_CAMERA_BUSY or attempt == 20:
+                    raise
+                logging.getLogger().debug("Camera profile %s: %s busy, retry %d/20", mode, name, attempt + 1)
+                time.sleep(0.1)
+
     def _apply_camera_profile_open(self, profile, mode):
         report = {"profile_id": profile.get("id"), "profile_name": profile.get("name", ""),
                   "mode": mode, "set": [], "unchanged": [], "errors": []}
@@ -615,27 +632,14 @@ class CameraWrapper:
                 logging.getLogger().info(
                     "Camera profile %s: %s (%s) %r -> %r",
                     mode, item["label"], item["id"], item["actual"], item["value"])
-                # Retry only an absolute profile value, never an action such
-                # as shutter release or relative focus movement.
-                for attempt in range(21):
-                    widget.set_value(item["value"])
-                    try:
-                        self._camera.set_single_config(name, widget)
-                        break
-                    except gp.GPhoto2Error as error:
-                        if error.code != gp.GP_ERROR_CAMERA_BUSY or attempt == 20:
-                            raise
-                        logging.getLogger().debug(
-                            "Camera profile %s: %s busy, retry %d/20",
-                            mode, name, attempt + 1)
-                        time.sleep(0.1)
+                self._set_profile_value(name, widget, item["value"], mode)
                 report["set"].append(item)
                 logging.getLogger().debug("Camera profile %s: %s applied", mode, name)
             except Exception as error:
                 item["error"] = str(error)
                 report["errors"].append(item)
                 logging.getLogger().exception("Camera profile %s: %s failed", mode, item["id"])
-                break
+                # Collect failures while still attempting the other profile values.
         report["check"] = self._check_camera_profile_open(profile, mode)
         self._read_camera_config_catalog()
         report["metering"] = self.get_metering_values()
@@ -663,46 +667,53 @@ class CameraWrapper:
             raise CameraControlError("Camera profile has no explicit Calibration settings")
         transaction = {"camera_id": camera_id, "profile_id": profile.get("id"),
                        "mode": mode, "changes": []}
-        self._acquire_capture_lock("profile_transaction_begin")
         try:
-            self._open_camera(camera_id)
-            config = self._camera.get_config()
-            changed = False
-            for parameter in profile.get("parameters", {}).values():
-                setting = self._profile_mode_setting(parameter, mode)
-                if not setting or not setting.get("set"):
-                    continue
-                item = {"id": parameter.get("id"), "label": parameter.get("label") or parameter.get("id"),
-                        "value": self._camera_config_value(setting.get("value"))}
-                try:
-                    status, widget = gp.gp_widget_get_child_by_name(config, item["id"].rsplit("/", 1)[-1])
-                    if status < gp.GP_OK or widget.get_readonly():
-                        raise CameraControlError("Camera parameter is not available or writable")
-                    original = self._camera_config_value(widget.get_value())
-                    if str(original) == str(item["value"]):
+            self._acquire_capture_lock("profile_transaction_begin")
+            try:
+                self._open_camera(camera_id)
+                for parameter in profile.get("parameters", {}).values():
+                    setting = self._profile_mode_setting(parameter, mode)
+                    if not setting or not setting.get("set"):
                         continue
-                    widget.set_value(item["value"])
-                    transaction["changes"].append(dict(item, original=original, applied=item["value"]))
-                    changed = True
-                except Exception as error:
-                    item["error"] = str(error)
-                    transaction.setdefault("errors", []).append(item)
-            if transaction.get("errors"):
-                raise CameraControlError("Could not apply calibration profile: " + ", ".join(
-                    item["label"] for item in transaction["errors"]))
-            if changed:
-                self._camera.set_config(config)
+                    item = {"id": parameter.get("id"), "label": parameter.get("label") or parameter.get("id"),
+                            "value": self._camera_config_value(setting.get("value"))}
+                    try:
+                        if parameter.get("kind") == "logical":
+                            item["id"], item["value"], _ = self._resolve_logical_parameter(parameter, item["value"], profile)
+                        name = item["id"].rsplit("/", 1)[-1]
+                        widget = self._camera.get_single_config(name)
+                        if widget.get_readonly():
+                            raise CameraControlError("Camera parameter is not available or writable")
+                        original = self._camera_config_value(widget.get_value())
+                        if str(original) == str(item["value"]):
+                            continue
+                        transaction["changes"].append(dict(item, original=original, applied=item["value"]))
+                        logging.getLogger().info("Camera profile %s: %s (%s) %r -> %r",
+                                                 mode, item["label"], name, original, item["value"])
+                        self._set_profile_value(name, widget, item["value"], mode)
+                    except Exception as error:
+                        item["error"] = str(error)
+                        transaction.setdefault("errors", []).append(item)
+                        logging.getLogger().exception("Camera calibration parameter %s failed", item["id"])
                 self._read_camera_config_catalog()
-        finally:
-            self._close_camera()
-            self._release_capture_lock("profile_transaction_begin")
-        check = self.check_camera_profile(profile, camera_id, mode)
-        transaction["check"] = check
-        if not check["ok"]:
+            finally:
+                self._close_camera()
+                self._release_capture_lock("profile_transaction_begin")
+            check = self.check_camera_profile(profile, camera_id, mode)
+            transaction["check"] = check
+            failures = []
+            for item in transaction.get("errors", []):
+                failures.append(f'{item["label"]} ({item["id"]}): could not set {item["value"]!r}: {item["error"]}')
+            for item in check["mismatches"]:
+                failures.append(f'{item["label"]}: actual {item["actual"]!r}, expected {item["expected"]!r}')
+            for item in check["errors"]:
+                failures.append(f'{item["label"]}: unable to verify (expected {item["expected"]!r}): {item["error"]}')
+            if failures:
+                raise CameraControlError("Calibration profile check failed: " + "; ".join(failures))
+        except Exception as error:
             restore = self.restore_camera_profile_transaction(transaction)
-            failed = ", ".join(item["label"] for item in check["mismatches"] + check["errors"])
-            raise CameraControlError("Calibration profile check failed: " + failed +
-                                     ("; original settings restored" if restore["restored"] else "; restoration failed"))
+            raise CameraControlError(str(error) +
+                ("; original settings restored" if restore["restored"] else "; restoration failed")) from error
         return transaction
 
     def restore_camera_profile_transaction(self, transaction):
@@ -716,26 +727,20 @@ class CameraWrapper:
             self._acquire_capture_lock("profile_transaction_restore")
             try:
                 self._open_camera(transaction["camera_id"])
-                config = self._camera.get_config()
-                changed = False
-                for item in changes:
+                for item in reversed(changes):
                     try:
-                        status, widget = gp.gp_widget_get_child_by_name(config, item["id"].rsplit("/", 1)[-1])
-                        if status < gp.GP_OK:
-                            raise CameraControlError("Camera parameter is not available")
+                        name = item["id"].rsplit("/", 1)[-1]
+                        widget = self._camera.get_single_config(name)
                         actual = self._camera_config_value(widget.get_value())
                         if str(actual) != str(item["applied"]):
                             result["unchanged_parameters"].append(item["label"])
                             continue
-                        widget.set_value(item["original"])
+                        self._set_profile_value(name, widget, item["original"], "restore")
                         result["restored_parameters"].append(item["label"])
-                        changed = True
                     except Exception as error:
                         result["restored"] = False
                         result.setdefault("errors", []).append({"label": item["label"], "error": str(error)})
-                if changed:
-                    self._camera.set_config(config)
-                    self._read_camera_config_catalog()
+                self._read_camera_config_catalog()
             finally:
                 self._close_camera()
                 self._release_capture_lock("profile_transaction_restore")
@@ -783,11 +788,6 @@ class CameraWrapper:
                         raise CameraControlError("Invalid camera-action step")
                     if step.get("apply_profile") is True:
                         report = self._apply_camera_profile_open(profile, profile_mode)
-                        if report["errors"]:
-                            details = "; ".join(
-                                f"{item.get('label') or item.get('id')}: {item.get('error')}"
-                                for item in report["errors"])
-                            raise CameraControlError("Profile parameters failed; remaining mapping steps were not executed: " + details)
                         performed.append({"profile": report})
                         continue
                     if "delay_ms" in step:
@@ -1837,34 +1837,12 @@ class CameraWrapper:
         return result
 
     def load_file_template(self, template_id):
-        if template_id != "":
-            if self._template_id == template_id:
-                return self._file_template
-            with open(os.path.join(self._file_template_dir, template_id + self._FILE_TEMPLATE_EXTENSION), "r", encoding="utf-8") as f:
-                self._file_template = yaml.safe_load(f)
-            self._template_id == template_id
-            logging.getLogger().debug("File template '%s': %s" % (template_id, self._file_template))
-            return self._file_template
-        else:
-            if self._template_id != "":
-                del self._file_template
-                self._template_id = ""
-        return None
+        if not template_id:
+            return None
+        return FileTemplates.validate(file_templates.get(template_id)["text"])
 
     def list_file_templates(self):
-        result = {}
-        filenames = os.listdir(self._file_template_dir)
-        filenames.sort()
-        for filename in filenames:
-            if filename[0] == ".":
-                continue
-            filepath = os.path.join(self._file_template_dir, filename)
-            if os.path.isfile(filepath):
-                if filename.endswith(self._FILE_TEMPLATE_EXTENSION):
-                    fname = filename.removesuffix(self._FILE_TEMPLATE_EXTENSION)
-                    tpl = self.load_file_template(fname)
-                    result[fname] = tpl.get("name", fname)
-        return result
+        return {item["id"]: item["name"] for item in file_templates.list()["templates"]}
 
     def get_file_template_options(self, template_id):
         result = {"template_id": template_id, "parts": {}}
@@ -2356,7 +2334,8 @@ async def ws_control_handler(websocket, path):
                                 raise ValueError("Wait for capture to finish before calibration")
                             reply = backlight_calibration.begin(
                                 websocket, params.get("name"), params.get("method") == "whole_lightbox",
-                                camera_profiles.get(params.get("camera_profile_id")), params.get("camera_id"))
+                                camera_profiles.get(params["camera_profile_id"]) if params.get("camera_profile_id") else None,
+                                params.get("camera_id"))
                         case "CALIBRATION_INFO":
                             reply = backlight_calibration.info()
                         case "CALIBRATION_STEP":
@@ -2397,6 +2376,14 @@ async def ws_control_handler(websocket, path):
                         case "MOVE_CAPTURES":
                             reply = safe_call(camera.move_captures, **params)
 
+                        case "FILE_TEMPLATE_GET":
+                            reply = file_templates.get(params.get("id"))
+                        case "FILE_TEMPLATE_LIST":
+                            reply = file_templates.list()
+                        case "FILE_TEMPLATE_SAVE":
+                            reply = file_templates.save(params.get("text"), params.get("id"))
+                        case "FILE_TEMPLATE_DELETE":
+                            reply = file_templates.delete(params.get("id"))
                         case "GET_TEMPLATE":
                             reply = safe_call(camera.get_file_template_options, **params)
                         case "VALIDATE_TEMPLATE":
@@ -2407,18 +2394,22 @@ async def ws_control_handler(websocket, path):
                                 check_motorized_command(**params)
                             digitizer.prolongBacklight()
                             profile_id = params.get("camera_profile_id")
+                            profile_check = None
                             if profile_id:
+                                profile_mode = params.get("camera_profile_mode", "mf")
+                                if profile_mode not in ("mf", "af", "focus"):
+                                    raise CameraControlError("Invalid capture profile mode")
                                 profile_check = camera.check_camera_profile(
-                                    camera_profiles.get(profile_id), params.get("camera_id"), "shooting")
-                                if profile_check["blocking"]:
-                                    labels = ", ".join(item["label"] for item in profile_check["blocking"])
-                                    raise CameraControlError("Camera profile check failed: %s" % labels)
-                            reply = camera.capture(websocket, **params)
-                            if profile_id:
-                                reply["camera_profile_check"] = profile_check
-                            status = digitizer.get_state()
-                            if "film_position" in list(status):
-                                reply["film_position"] = round(status["film_position"], 3)
+                                    camera_profiles.get(profile_id), params.get("camera_id"), profile_mode)
+                            if profile_check and profile_check["blocking"]:
+                                reply = {"blocked": True, "camera_profile_check": profile_check}
+                            else:
+                                reply = camera.capture(websocket, **params)
+                                if profile_id:
+                                    reply["camera_profile_check"] = profile_check
+                                status = digitizer.get_state()
+                                if "film_position" in list(status):
+                                    reply["film_position"] = round(status["film_position"], 3)
                         case "LIST_CAMERAS":
                             reply = camera.list_cameras()
                         case "SET_CAMERA":
@@ -2568,7 +2559,7 @@ async def ws_control_handler(websocket, path):
                         reply = digitizer.get_state(True)
                 except Exception as e:
                     logging.getLogger().error(e, exc_info=True)
-                    reply = {"error": str(e)} if cmd.startswith(("COLOR_PROFILE_", "CALIBRATION_", "LED_PRESET_", "WB_")) else repr(e)
+                    reply = {"error": str(e)} if cmd.startswith(("COLOR_PROFILE_", "CALIBRATION_", "LED_PRESET_", "WB_", "FILE_TEMPLATE_")) else repr(e)
 
                 if isinstance(reply, (dict, list, set)):
                     if client_context != None:
@@ -2971,6 +2962,8 @@ def main():
     except (OSError, ValueError) as error:
         argParser.error(f"Cannot initialize storage directory '{args.storage_dir}': {error}")
     logging.getLogger().info("Local storage: %s", local_storage.directory)
+    global file_templates
+    file_templates = FileTemplates(local_storage, args.file_template_dir)
     global color_profiles
     color_profiles = ColorProfiles(local_storage)
 

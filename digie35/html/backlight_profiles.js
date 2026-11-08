@@ -355,7 +355,6 @@ const backlightProfiles = {
         let mode;
         try {mode = this.calibrationMode();} catch (error) {this.status(error.message, true); return;}
         const cameraProfileId = document.getElementById("camera-profile-list").value;
-        if (!cameraProfileId) {this.status("Select a camera profile with Calibration settings before starting calibration.", true); return;}
         const nameInput = document.getElementById("backlight-profile-name");
         const name = nameInput.value.trim();
         if (!name) {this.status("Enter a profile name.", true); return;}
@@ -428,8 +427,9 @@ const backlightProfiles = {
                     trim_fraction: 0.1, dimensions: run.dimensions, bounds: run.bounds},
                 preview: {source: run.usbpreview ? "camera" : "hdmi", ...run.settings},
                 camera: {id: run.cameraId, model: window.current_camera?.model || "",
-                    profile_id:run.cameraProfileId, white_balance:{source:"calibration_profile"},
-                    exposure_requirement:"fixed_by_calibration_profile"},
+                    profile_id:run.cameraProfileId || null,
+                    white_balance:{source:run.cameraProfileId ? "calibration_profile" : "manual"},
+                    exposure_requirement:run.cameraProfileId ? "fixed_by_calibration_profile" : "fixed_by_user"},
                 setup: session.setup, light: session.light, mode: run.mode, capabilities: window.capabilities, film: null};
             if (session.method === "whole_lightbox") Object.assign(profile, {
                 scope:"lightbox", method:session.method, channel_labels:session.channel_labels,

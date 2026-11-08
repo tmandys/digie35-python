@@ -46,6 +46,10 @@ const whiteBalance = window.whiteBalance = {
             if (gain > 0) document.getElementById(`backlight-${c}-num`).value = gain;
             else if (originalGains?.[c] !== undefined) document.getElementById(`backlight-${c}-num`).value = originalGains[c];
         }
+        if (settings.temp != null) {
+            document.getElementById("backlight-temperature-num").value = settings.temp;
+            document.getElementById("backlight-temperature-rng").value = settings.temp;
+        }
         window.last_backlight = null;
         adjust_backlight(true, false);
     },
@@ -104,18 +108,23 @@ const whiteBalance = window.whiteBalance = {
             attempted = true;
             const session = await request("WB_BEGIN", {profile_id:run.profileId, camera_id:run.cameraId, enable_gains:run.gains});
             run.token = session.token;
-            this.check(run);
+            run.mode = session.settings.color;
             this.apply(session.settings);
+            this.check(run);
             const sampler = this.sampler(run);
             for (let i = 0; i <= 16; i++) {
-                this.status(`WB: measuring step ${i + 1}…${run.lastMeasurement ? " " + run.lastMeasurement : ""}`);
+                this.status(`WB ${i + 1}: measuring...${run.lastMeasurement ? " " + run.lastMeasurement : ""}`);
                 const rgb = await sampler.measure(run);
                 this.check(run);
                 const result = await request("WB_STEP", {token:run.token, rgb});
                 this.check(run);
                 this.apply(result.settings);
                 console.info("LED white balance", JSON.stringify(result));
-                run.lastMeasurement = `RGB [${rgb.map(v => v.toFixed(1)).join(", ")}] · difference ${(result.imbalance * 100).toFixed(1)}%`;
+                run.lastMeasurement = `RGB ${rgb.map(v => v.toFixed(1)).join("/")}`;
+                const whites = ["white", "amber"].filter(c => result.settings?.color?.split("+").includes(c))
+                    .map(c => `${c === "white" ? "W" : "A"}=${Number(result.settings.gain[c] || 0).toFixed(2)}`);
+                if (whites.length) run.lastMeasurement += ` | ${result.done ? "" : "next "}${whites.join(" ")}`;
+                run.lastMeasurement += ` | diff ${(result.imbalance * 100).toFixed(1)}%`;
                 this.status(`WB: ${run.lastMeasurement}`);
                 if (result.done) {
                     const end = await request("WB_END", {token:run.token, commit:true});
