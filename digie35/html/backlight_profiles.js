@@ -20,7 +20,9 @@ const backlightProfiles = {
             }, 15000);
             this.pending.set(id, {resolve, reject, timer, cmd});
             try {
-                socket.send(cmd + ":" + JSON.stringify({...params, client_context: {profile_request: id}}));
+                const s = cmd + ":" + JSON.stringify({...params, client_context: {profile_request: id}});
+                console.log(`[send*]: ${s}`);
+                socket.send(s);
             } catch (error) {
                 clearTimeout(timer);
                 this.pending.delete(id);

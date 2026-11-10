@@ -1,5 +1,6 @@
 """Shared action names for camera mappings and profile mode transitions."""
 import math
+import logging
 
 CAMERA_ACTION_LABELS = {
     "after_open": "After camera open",
@@ -23,6 +24,7 @@ def validate_camera_action_steps(action, steps):
     """Only flat parameter, delay and profile steps are executable."""
     if not isinstance(steps, list):
         raise ValueError("Camera action steps must be a list")
+    logging.getLogger().debug(f"validate_camera_action_steps: {action}, {steps}")
     for step in steps:
         if not isinstance(step, dict):
             raise ValueError("Invalid camera-action step")
@@ -34,7 +36,7 @@ def validate_camera_action_steps(action, steps):
                 continue
         if set(step) == {"id", "value"} and isinstance(step["id"], str) and step["id"] and step["value"] is not None:
             continue
-        raise ValueError("Use a parameter, Wait, or Apply profile parameters step; nested actions are not supported")
+        raise ValueError(f"Action: [{action}]. Use a parameter, Wait, or Apply profile parameters step; nested actions are not supported. {steps}")
     count = sum(step.get("apply_profile") is True for step in steps)
     if action in PROFILE_ENTRY_ACTIONS.values():
         if count != 1:

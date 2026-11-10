@@ -280,7 +280,7 @@ class WhiteBalance(BacklightCalibration):
             s["steps"] += 1
             s["previous_error"] = error
             return {"done": False, "step": s["steps"], "rgb": rgb, "imbalance": error, "settings": copy.deepcopy(candidate)}
-        raise ValueError("WB reached gain or PWM limits; adjust LED exposure before retrying")
+        raise ValueError(f"WB reached gain or PWM limits; adjust LED exposure before retrying")
 
     def end(self, owner, token, commit=False, keep_partial=False):
         s = self.session

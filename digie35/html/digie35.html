@@ -5574,7 +5574,10 @@
                         else this.populateParameterCatalog();
                         document.getElementById("camera-profile-editor-status").textContent = "Camera choices refreshed.";
                     }
-                } else this.renderEditor();
+                } else {
+                    document.getElementById("camera-profile-editor-status").textContent = "";
+                    this.renderEditor();
+                }
                 this.renderMetering();
                 if (!window.cameraMappings?.receiveConfigChoices() && window.cameraMappings?.draft) window.cameraMappings.renderSteps();
             },

@@ -127,8 +127,8 @@ const whiteBalance = window.whiteBalance = {
                 run.lastMeasurement += ` | diff ${(result.imbalance * 100).toFixed(1)}%`;
                 this.status(`WB: ${run.lastMeasurement}`);
                 if (result.done) {
-                    const end = await request("WB_END", {token:run.token, commit:true});
-                    if (end.restored) throw new Error("WB expired before completion; original gains were restored.");
+                    const end = await request("WB_END", {token:run.token, commit:true, keep_partial:true});
+                    if (end.restored) throw new Error("WB expired before completion; original gains were not restored.");
                     committed = true;
                     this.apply(end.settings);
                     screen_notification("White balance adjusted.", true);
@@ -155,7 +155,7 @@ const whiteBalance = window.whiteBalance = {
         finally {
             if (attempted && !committed) {
                 try {
-                    const result = await request("WB_END", {token:run.token, commit:false});
+                    const result = await request("WB_END", {token:run.token, commit:true, keep_partial:true});
                     this.apply(result.settings, result.restored ? run.gains : null);
                     failure = result.restored ? `${failure || "WB stopped."} Original LED gains restored.`
                         : "WB was applied successfully; its first confirmation was delayed.";

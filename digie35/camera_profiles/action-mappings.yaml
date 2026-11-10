@@ -108,6 +108,9 @@ mappings:
         steps:
           - id: autofocus
             value: 1
+          - delay_ms: 200
+          - id: autofocus
+            value: 0
       enter_mf:
         steps:
           - id: focusmode
@@ -127,7 +130,7 @@ mappings:
         modes: [mf]
         steps:
           - id: manualfocus
-            value: -3
+            value: -4
       focus_near_3:
         modes: [mf]
         steps:
@@ -142,12 +145,16 @@ mappings:
         modes: [mf]
         steps:
           - id: manualfocus
-            value: 3
+            value: 4
       focus_far_3:
         modes: [mf]
         steps:
           - id: manualfocus
             value: 7
+      meter_exposure:
+        steps:
+          # camera measures instantly
+          - delay_ms: 0
 
   - id: sony-ilce-7m1
     schema_version: 1
@@ -159,7 +166,7 @@ mappings:
         steps:
           - id: autofocus
             value: 1
-          - delay_ms: 2000
+          - delay_ms: 200
           - id: autofocus
             value: 0
       enter_mf:
