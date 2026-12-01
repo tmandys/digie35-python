@@ -112,3 +112,15 @@ test('snapshot outage allows explicit keep or restore of unfinished WB', async()
         assert.equal(h.api.running,false);
     }
 });
+
+test('explicit begin rejection does not attempt to restore a nonexistent session',async()=>{
+    const h=setup();
+    h.context.backlightProfiles.request=async(cmd)=>{
+        h.calls.push([cmd]);
+        throw Object.assign(new Error('Begin rejected'),{serverRejected:true});
+    };
+    await h.api.start();
+    assert(!h.calls.some(c=>c[0]==='WB_END'));
+    assert(!h.calls.some(c=>c[0]==='STATUS' && /Restoration|120 seconds/.test(c[1])));
+    assert.equal(h.api.running,false);
+});

@@ -45,10 +45,7 @@ class WhiteBalance(BacklightCalibration):
         keys = ("adapter_class", "adapter_id", "board_id", "version", "serial_number")
         if any(profile.get("light", {}).get(k) != identity.get(k) for k in keys):
             raise ValueError("Select a calibration profile for the connected light")
-        camera = profile.get("camera", {})
-        model = camera.get("id", "").split("|", 1)[1] if "|" in camera.get("id", "") else camera.get("model")
-        if model and "|" in camera_id and model != camera_id.split("|", 1)[1]:
-            raise ValueError("The calibration profile was measured with a different camera")
+        # Camera metadata describes calibration conditions, not compatibility.
         original = {k: copy.deepcopy(light[k]) for k in ("color", "exposure", "gain", "temp") if k in light}
         # On tunable-white hardware the temperature endpoint is not an explicit
         # ban on the other white output. Use independent gains for dropper WB.

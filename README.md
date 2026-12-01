@@ -3,6 +3,13 @@ Digie35 Control
 
 digie35 uses RPi harware which must be enabled via editing `/boot/firmware/config.txt` and reboot.
 
+On Raspberry Pi OS, the `rpi-digie35` Debian package automates system setup in
+its `postinst` hook. The hardware notes below also document manual configuration;
+do not repeat settings already applied by the package. For the installation
+sequence, including preparing SD and cloning it to NVMe, see the
+[RPi package installation guide](https://github.com/tmandys/digie35-rpi/blob/main/apt-repo/README.txt).
+Application services and nginx are configured separately by `digie35_install -i`.
+
 DEVEL board
 -----------
 requires I2C enabled
@@ -376,7 +383,14 @@ Check if `/boot/firmware/config.txt` corresponds to board. E.g. GPIO26 is busy w
 
 - Unable install local Python local package bacause of "error: externally-managed-environment"
 
-  sudo rm  /usr/lib/python3.11/EXTERNALLY-MANAGED
+The updated `rpi-digie35` package removes this marker automatically in `postinst`.
+For manual setup without that package, use the system Python's actual directory
+(Bookworm and Trixie use different Python versions):
+
+```sh
+python_stdlib=$(/usr/bin/python3 -c 'import sysconfig; print(sysconfig.get_path("stdlib"))')
+sudo rm -f -- "$python_stdlib/EXTERNALLY-MANAGED"
+```
 
 - RPI5 power button is handled by system
 
@@ -386,7 +400,13 @@ by `digie35_server`. So it executes fake script to prevent `pwrkey` execution.
 
 - OS started from SSD connected to NVMe/PCI port on RPI5
 
-Add PCI support to `/boot/firmware/config.txt`
+The `rpi-digie35` package already enables PCIe on Pi 5 and sets the EEPROM boot
+order below in `postinst`. After installing on SD, reboot to apply EEPROM changes,
+then clone the prepared system to NVMe and remove the SD before booting from NVMe.
+The following configuration steps are the manual alternative, not additional
+steps required after package installation.
+
+For manual setup, add PCI support to `/boot/firmware/config.txt`
 
 [all]
 dtparam=pciex1=on
@@ -402,7 +422,7 @@ Current settings is available (and changeable) via
   echo <opt> | sudo tee /sys/class/leds/ACT/trigger
 
 Check boot order via `rpi-eeprom-config` if PCI is mentioned. Parameter is evaluated right to left.
-1..SD card, 6..PCI, 4..USB, f..stop
+1..SD card, 6..NVMe, 4..USB, f..restart the boot sequence
 
 So good value is e.g.:
 
@@ -412,6 +432,9 @@ If not then modify via `sudo rpi-eeprom-config -e`, save and reboot. Note `rpi-e
 updated value till reboot.
 
 - RPI5 USB-C PD
+
+The `rpi-digie35` package also sets the following EEPROM option in `postinst`;
+manual configuration is only needed when not using the package.
 
 To avoid warnings because powered via internal PSU over GPIO and not via USB-C
 where negotiates PD params then add option to rpi-eeprom-config

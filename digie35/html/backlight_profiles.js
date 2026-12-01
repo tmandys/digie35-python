@@ -38,7 +38,7 @@ const backlightProfiles = {
         if (pending && pending.cmd === data.cmd) {
             this.pending.delete(id);
             clearTimeout(pending.timer);
-            if (data.payload.error) pending.reject(new Error(data.payload.error));
+            if (data.payload.error) pending.reject(Object.assign(new Error(data.payload.error), {serverRejected:true}));
             else pending.resolve(data.payload);
         }
         return true;

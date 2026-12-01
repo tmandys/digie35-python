@@ -128,7 +128,7 @@ const whiteBalance = window.whiteBalance = {
                 this.status(`WB: ${run.lastMeasurement}`);
                 if (result.done) {
                     const end = await request("WB_END", {token:run.token, commit:true, keep_partial:true});
-                    if (end.restored) throw new Error("WB expired before completion; original gains were not restored.");
+                    if (end.restored) throw new Error("WB expired before completion; original gains were restored.");
                     committed = true;
                     this.apply(end.settings);
                     screen_notification("White balance adjusted.", true);
@@ -138,6 +138,7 @@ const whiteBalance = window.whiteBalance = {
             if (!committed) throw new Error("WB did not converge within the step limit.");
         } catch (error) {
             failure = error.message;
+            if (!run.token && error.serverRejected) attempted = false;
             if (error.snapshotUnavailable && run.token && !run.cancelled && window.control_socket?.readyState === 1) {
                 try {
                     if (await this.choosePartial(run)) {
@@ -155,7 +156,7 @@ const whiteBalance = window.whiteBalance = {
         finally {
             if (attempted && !committed) {
                 try {
-                    const result = await request("WB_END", {token:run.token, commit:true, keep_partial:true});
+                    const result = await request("WB_END", {token:run.token, commit:false});
                     this.apply(result.settings, result.restored ? run.gains : null);
                     failure = result.restored ? `${failure || "WB stopped."} Original LED gains restored.`
                         : "WB was applied successfully; its first confirmation was delayed.";

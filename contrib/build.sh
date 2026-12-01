@@ -88,30 +88,35 @@ if [ $MAKE_LIBGPHOTO2_DIST ] ; then
     fi
     make dist
 
-    debmake -a $LIBGPHOTO2_DIR/libgphoto2-$VERSION.tar.gz
-    cd libgphoto2-$VERSION
-    sed -i 's/\(libgphoto2 ([0-9]*\.[0-9]*\.[0-9]*\.[0-9]*-[0-9]*\))/\1~digie35)/' debian/changelog
-    PKG_VERSION=$(sed -n 's/.*(\([^)]*\).*/\1/p' debian/changelog)
-    echo "Package version: $PKG_VERSION"
-    echo "override_dh_auto_configure:" >> debian/rules
-    echo "	./configure $CONFIGURE_PARAMS" >> debian/rules
-    debuild
-    PKG_FILEPATH=libgphoto2*${PKG_VERSION}_arm64.deb
+    # Specify compression explicitly for debmake versions that leave it as '*'.
+    if debmake -z tar.gz -a "$LIBGPHOTO2_DIR/libgphoto2-$VERSION.tar.gz" &&
+        cd "libgphoto2-$VERSION"; then
+        sed -i 's/\(libgphoto2 ([0-9]*\.[0-9]*\.[0-9]*\.[0-9]*-[0-9]*\))/\1~digie35)/' debian/changelog
+        PKG_VERSION=$(sed -n 's/.*(\([^)]*\).*/\1/p' debian/changelog)
+        echo "Package version: $PKG_VERSION"
+        echo "override_dh_auto_configure:" >> debian/rules
+        echo "	./configure $CONFIGURE_PARAMS" >> debian/rules
+        debuild
+        PKG_FILEPATH=libgphoto2*${PKG_VERSION}_arm64.deb
 
-	#mv "libgphoto2*${PKG_VERSION}*" $LIBGPHOTO2_DIR
-    cd $SAVE_DIR
+        #mv "libgphoto2*${PKG_VERSION}*" $LIBGPHOTO2_DIR
+        cd $SAVE_DIR
 
-    rpi_project_dir=../../digie35-rpi
-    repo_dir="$rpi_project_dir/apt-repo"
-    package_dir="$repo_dir/pool/main"
+        rpi_project_dir=../../digie35-rpi
+        repo_dir="$rpi_project_dir/apt-repo"
+        package_dir="$repo_dir/pool/main"
 
-    echo "Copying Debian package to repository"
-    cp ${LIBGPHOTO2_DIR}/${PKG_FILEPATH} ${package_dir}
-    cd ${rpi_project_dir}
-    ./build_repo.sh
-    cd $SAVE_DIR
+        echo "Copying Debian package to repository"
+        cp ${LIBGPHOTO2_DIR}/${PKG_FILEPATH} ${package_dir}
+        cd ${rpi_project_dir}
+        ./build_repo.sh
 
-    #sudo dpkg --install --prefix=$HOME/.local $LIBGPHOTO2_DIR/${PKG_FILEPATH}
+        #sudo dpkg --install --prefix=$HOME/.local $LIBGPHOTO2_DIR/${PKG_FILEPATH}
+    else
+        echo -e "${yellow_color}Warning: Failed to prepare the libgphoto2 Debian package. Skipping packaging and continuing with the remaining tasks.${no_color}" >&2
+    fi
+    cd "$SAVE_DIR"
+
 fi
 
 function check_libgphoto2_version() {

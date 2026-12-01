@@ -194,6 +194,13 @@ class WhiteBalanceTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(self.light.light["gain"]["red"],1)
             self.wb.end(self.owner, token, commit=True)
 
+    async def test_profile_camera_is_metadata_not_a_wb_restriction(self):
+        self.profile.update(name="Different camera", camera={"model":"Other model", "id":"usb|Other model"})
+        self.profile_id = self.wb.profiles.save(self.profile)["id"]
+        token = self.begin()
+        self.assertIsNotNone(self.wb.session)
+        self.wb.end(self.owner, token)
+
     async def test_cancel_disconnect_timeout_restore_and_late_steps_fail(self):
         for finish in ("cancel", "disconnect", "timeout"):
             token = self.begin()
