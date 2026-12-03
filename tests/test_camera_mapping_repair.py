@@ -15,6 +15,18 @@ CameraMappings._builtins = staticmethod(lambda: [])
 
 
 class MappingRepairTests(unittest.TestCase):
+    def test_optional_step_survives_storage_and_rejects_invalid_flag(self):
+        with tempfile.TemporaryDirectory() as directory:
+            mappings = CameraMappings(directory)
+            step = {'id': 'output', 'value': ['TFT + PC', 'PC'], 'optional': True}
+            original = {'schema_version': 1, 'name': 'Portable', 'actions': {
+                'after_open': {'steps': [step]}}}
+            saved = mappings.save(original)['saved_mapping']
+            self.assertEqual(mappings.get(saved['id'])['actions']['after_open']['steps'], [step])
+            step['optional'] = 'true'
+            with self.assertRaises(ValueError):
+                mappings.save(original)
+
     def test_broken_file_is_listed_and_can_be_repaired(self):
         with tempfile.TemporaryDirectory() as directory:
             mappings = CameraMappings(directory)

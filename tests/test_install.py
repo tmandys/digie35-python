@@ -47,6 +47,17 @@ class InstallTests(unittest.TestCase):
         with patch.object(sys, "argv", ["digie35_install", *args]):
             installer.main()
 
+    def test_desktop_power_button_install_and_uninstall(self):
+        with patch.object(installer, "configure_power_button") as configure:
+            self.invoke("-i", "-w", "none")
+            configure.assert_called_once_with(True)
+            configure.reset_mock()
+            self.invoke("-i", "-w", "none", "--system-power-button")
+            configure.assert_called_once_with(False)
+            configure.reset_mock()
+            self.invoke("-u", "-w", "none")
+            configure.assert_called_once_with(False)
+
     def test_www_links_have_existing_sources_and_sound_directory(self):
         self.invoke("-i", "-w", "/var/www/html")
         links = [c for c in self.calls if c[:3] == ["sudo", "ln", "-s"]]
@@ -100,6 +111,60 @@ class InstallTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             self.invoke("-u", "-w", "none")
         self.assertTrue((self.temp / ".config/digie35/gvfsd-gphoto2.mode").exists())
+
+
+    def test_web_traversal_is_install_only_for_both_http_modes(self):
+        for mode in ("/etc/nginx", "/var/www/html"):
+            with self.subTest(mode=mode), patch.object(installer, "ensure_web_traversal") as traversal:
+                self.invoke("-i", "-w", mode)
+                traversal.assert_called_once()
+                self.assertEqual(Path(traversal.call_args.args[0]), SOURCE.parent.resolve())
+                traversal.reset_mock()
+                self.invoke("-u", "-w", mode)
+                traversal.assert_not_called()
+        with patch.object(installer, "ensure_web_traversal") as traversal:
+            self.invoke("-i", "-w", "none")
+            traversal.assert_not_called()
+
+    def test_traversal_checks_only_project_and_parents(self):
+        project = self.temp / "private" / "project"
+        images = project / "html" / "images"
+        images.mkdir(parents=True)
+        asset = images / "image.png"
+        asset.write_text("test")
+        original_stat = installer.os.stat
+        restricted = {str(self.temp / "private"), str(project), str(images)}
+        inspected = []
+
+        def mode_stat(path, *args, **kwargs):
+            inspected.append(str(path))
+            result = original_stat(path, *args, **kwargs)
+            fields = list(result)
+            fields[0] = (result.st_mode & ~0o777) | (0o700 if str(path) in restricted else 0o755)
+            return installer.os.stat_result(fields)
+
+        with patch.object(installer.os, "stat", mode_stat), patch.object(installer.os, "scandir", side_effect=AssertionError("Must not scan package contents")):
+            installer.ensure_web_traversal(str(project), lambda message: None)
+        chmods = [c for c in self.calls if c[:2] == ["sudo", "chmod"]]
+        self.assertEqual(chmods, [
+            ["sudo", "chmod", "a+x", "--", str(self.temp / "private")],
+            ["sudo", "chmod", "a+x", "--", str(project)],
+        ])
+        self.assertNotIn(str(images), inspected)
+        self.assertNotIn(str(asset), inspected)
+
+    def test_failed_traversal_stops_install(self):
+        project = self.temp / "project"
+        project.mkdir()
+        original_stat = installer.os.stat
+        def mode_stat(path, *args, **kwargs):
+            result = original_stat(path, *args, **kwargs)
+            fields = list(result)
+            fields[0] = (result.st_mode & ~0o777) | 0o700
+            return installer.os.stat_result(fields)
+        self.failure = lambda c: 1 if c[:3] == ["sudo", "chmod", "a+x"] else 0
+        with patch.object(installer.os, "stat", mode_stat), self.assertRaisesRegex(SystemExit, "Command failed"):
+            installer.ensure_web_traversal(str(project), lambda message: None)
 
 
 if __name__ == "__main__":

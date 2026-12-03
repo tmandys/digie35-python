@@ -1130,7 +1130,19 @@
             list-style: disc;
         }
 
-    </style>
+    #camera-mapping-editor-modal .modal { width: min(700px, calc(100vw - 40px)); max-width: calc(100vw - 40px); }
+    #camera-mapping-editor-modal .form-group > .input-row > label { width: 8rem; flex: 0 0 8rem; }
+    #camera-mapping-editor-modal .mapping-action-hint { margin-left: calc(8rem + 10px); }
+    #camera-mapping-steps .parameter-actions { flex-wrap: wrap; margin-left: 0; gap: 8px; }
+    #camera-mapping-steps .parameter-actions > label { width: auto; flex: 0 0 auto; white-space: nowrap; }
+    #camera-mapping-steps .parameter-actions > input[type="text"] { width: 24ch; flex: 0 0 24ch; }
+    .mapping-value-field { position: relative; flex: 1 1 28ch; min-width: 18ch; max-width: 38ch; }
+    .mapping-value-field input { width: 100%; box-sizing: border-box; }
+    .mapping-value-suggestions { position: absolute; z-index: 20; top: 100%; left: 0; min-width: 100%; max-height: 14em; overflow-y: auto; background: white; color: black; border: 1px solid #888; box-shadow: 0 3px 8px #0003; }
+    .mapping-value-suggestions[hidden] { display: none; }
+    .mapping-value-suggestions button { display: block; width: 100%; text-align: left; white-space: nowrap; border: 0; padding: .4em .6em; background: transparent; color: inherit; }
+    .mapping-value-suggestions button:hover, .mapping-value-suggestions button:focus { background: #dceaff; }
+</style>
 </head>
 
 <body onload="do_onload()">
@@ -1673,7 +1685,7 @@
                 <div class="content">
                     <div class="form-group vertical-spacer"><div class="input-row">
                         <label for="camera-profile-list" accesskey="p"><u>P</u>rofile</label>
-                        <select id="camera-profile-list" style="flex:1; min-width:0" onchange="cameraProfiles.selectionChanged()"><option value="" selected>No profile</option></select>
+                        <select id="camera-profile-list" style="flex:1; min-width:0" onchange="cameraProfiles.selectionChanged(); publish_camera_selection()"><option value="" selected>No profile</option></select>
                         <div class="camera-profile-add-menu" onfocusout="if (!this.contains(event.relatedTarget)) cameraProfiles.closeAddMenu()" onkeydown="cameraProfiles.addMenuKeydown(event)">
                             <button id="camera-profile-add-toggle" type="button" aria-expanded="false" aria-controls="camera-profile-add-menu-items" onclick="cameraProfiles.toggleAddMenu()">Add &#9660;</button>
                             <div id="camera-profile-add-menu-items" class="camera-profile-add-menu-items" hidden>
@@ -1687,7 +1699,7 @@
                     </div><small id="camera-profile-description" class="hint">Profiles define camera settings used while shooting and focusing. They are stored on the Digie35 server.</small>
                     <div class="form-group vertical-spacer"><div class="input-row">
                         <label for="camera-mapping-list" accesskey="m"><u>M</u>apping</label>
-                        <select id="camera-mapping-list" style="flex:1; min-width:0" onchange="cameraMappings.selectionChanged()"><option value="">No mapping</option></select>
+                        <select id="camera-mapping-list" style="flex:1; min-width:0" onchange="cameraMappings.selectionChanged(); publish_camera_selection()"><option value="">No mapping</option></select>
                         <button type="button" onclick="cameraMappings.add()">Add</button>
                         <button type="button" id="camera-mapping-copy" onclick="cameraMappings.copy()" disabled>Copy</button>
                         <button type="button" id="camera-mapping-edit" onclick="cameraMappings.edit()" disabled>Edit</button>
@@ -2465,6 +2477,33 @@
     const ANALYZE_ALIGN_REPEAT = 8;
     const ANALYZE_MAX_ITERATION =5;
 
+    function receive_camera_selection(state) {
+        window.shared_camera_selection = state;
+        localStorage.setItem("control.camera.profile", state.profile_id || "");
+        localStorage.setItem("camera.mapping", state.mapping_id || "");
+        localStorage.setItem("control.camera.profile.mode", state.mode || "mf");
+        document.getElementById("camera-profile-list").value = state.profile_id || "";
+        document.getElementById("camera-mapping-list").value = state.mapping_id || "";
+        cameraProfiles.syncMode();
+        if (window.camera_profile_catalog_ready) cameraProfiles.updateSelection();
+        if (window.camera_mapping_catalog_ready) cameraMappings.selectionChanged();
+        adjust();
+    }
+
+    function publish_camera_selection() {
+        if (!window.camera_profile_catalog_ready || !window.camera_mapping_catalog_ready) return;
+        const state = {profile_id: document.getElementById("camera-profile-list").value,
+            mapping_id: document.getElementById("camera-mapping-list").value, mode: cameraProfiles.selectedMode()};
+        window.shared_camera_selection = state;
+        sendCommand2("SET_CAMERA_SELECTION", state);
+    }
+
+    function camera_selection_catalog_ready(kind) {
+        window[kind] = true;
+        if (!window.follow_server_preview && !window.shared_camera_selection
+            && window.camera_profile_catalog_ready && window.camera_mapping_catalog_ready) publish_camera_selection();
+    }
+
     function get_stream_url(usbpreview, path) {
         const port = usbpreview ? "8408" : "8410";   /* 8410 is proxy to 8409 with CORS*/
         return `http://${window._hostname}:${port}/${path}`;
@@ -2736,6 +2775,9 @@
     }
 
     function adjust_camera_preview(force) {
+        // Joining clients observe the shared preview; only an explicit action
+        // may start/stop it. Initialization must never act on local preferences.
+        if (window.follow_server_preview && !force) return;
         const idx = document.getElementById("camera-list").selectedIndex;
         const usb_preview_checkbox = document.getElementById("usb-preview-cb");
         let usbpreview = (idx > 0) && usb_preview_checkbox.checked;
@@ -3096,6 +3138,9 @@
         if (typeof window.control_socket == "undefined") {
             window.control_socket = new WebSocket('ws://'+window._hostname+':8400');
             window.control_socket.onopen = function(e) {
+                window.shared_camera_selection = null;
+                window.camera_profile_catalog_ready = false;
+                window.camera_mapping_catalog_ready = false;
                 console.info("[open] Connection established");
                 window.control_socket.send("HELLO");
             };
@@ -3243,9 +3288,13 @@
                             }
 
                             adjust_backlight(true, false);
+                        } else if (data.cmd === "CAMERA_SELECTION" || data.cmd === "SET_CAMERA_SELECTION") {
+                            receive_camera_selection(data.payload);
                         } else if (data.cmd == "CAMERA") {
                             document.getElementById("usb-preview-cb").checked = data.payload.usbpreview;
-                            adjust_adapter(data.payload)
+                            window.save_usb_preview = data.payload.usbpreview;
+                            adjust_adapter(data.payload);
+                            adjust();
                         } else {
                             if (typeof data.payload.volume_list != "undefined") {
                                 let vl = [];
@@ -3293,7 +3342,7 @@
                                     }
                                 })
                                 adjust_camera_list(current_camera_id);
-                                if (elem.selectedIndex > 0 /*typeof pend != typeof window.pending_settings["camera-list"]*/ ) {
+                                if (!window.follow_server_preview && elem.selectedIndex > 0) {
                                     cameraMappings.openCamera();
                                 }
                             }
@@ -3332,7 +3381,7 @@
                                 document.getElementById("camera-abilities").value = JSON.stringify(data.payload, null, 2);
                                 update_battery(data.payload.battery);
                                 adjust_capabilities(false);
-                                adjust_camera_preview(false)
+                                adjust_camera_preview(!!window.follow_server_preview)
                             } else if (data.cmd == "ANALYZE_ARCHIVED_PREVIEW") {
                                 receive_archived_analysis(data.payload);
                             } else if (data.cmd == "RUN_CAMERA_ACTION") {
@@ -3412,8 +3461,17 @@
                                 window.steps_per_mm = data.payload.steps_per_mm;
                                 window.capabilities = data.payload.capabilities;
                                 window.current_adapter = data.payload.adapter_class["AOT"] ?? "";
-                                if (data.payload.client_count > 1) {
+                                if (data.cmd === "HELLO") window.follow_server_preview = data.payload.client_count > 1;
+                                if (window.follow_server_preview && data.cmd === "HELLO") {
+                                    receive_camera_selection(data.payload.camera_selection || {profile_id:"", mapping_id:"", mode:"mf"});
                                     window.save_usb_preview = data.payload.usbpreview;
+                                    document.getElementById("usb-preview-cb").checked = data.payload.usbpreview;
+                                    const selected = data.payload.selected_camera;
+                                    update_select_options("camera-list", selected ? [{id:selected.id, name:selected.model}] : [], "id", "name");
+                                    document.getElementById("camera-list").value = selected?.id || "";
+                                    window.current_camera = selected || undefined;
+                                    document.getElementById("camera-abilities").value = selected ? JSON.stringify(selected, null, 2) : "";
+                                    if (selected?.camera_config) cameraProfiles.receiveCameraConfig(selected.camera_config);
                                 } else {
                                     window.last_backlight = null   // force backlight refresh
                                 }
@@ -3437,7 +3495,7 @@
                                 if (is_lan_control && have_external_dependencies(["QRCode"], "QR-code display")) {
                                     const qrcode = new QRCode(elem, {"text": url, "height": 100, "width": 100, });
                                 }
-                                sendCommand("LIST_CAMERAS");
+                                if (!window.follow_server_preview) sendCommand("LIST_CAMERAS");
                                 // The selected profile lives in localStorage, but its
                                 // parameters arrive from the server.  Load it during
                                 // startup as well as when the settings dialog opens,
@@ -4826,7 +4884,7 @@
                 if (data.profile_entry_actions) this.entryActions = data.profile_entry_actions;
                 if (this.draft) this.renderActionOptions();
                 const select = document.getElementById("camera-mapping-list");
-                const wanted = select.value || localStorage.getItem("camera.mapping") || "";
+                const wanted = window.shared_camera_selection?.mapping_id ?? (select.value || localStorage.getItem("camera.mapping") || "");
                 select.replaceChildren(new Option("No mapping", ""));
                 [["Built-in mappings", this.builtins], ["User mappings", this.mappings]].forEach(([label, mappings]) => {
                     if (!mappings.length) return;
@@ -4838,6 +4896,7 @@
                 select.value = wanted;
                 if (select.value !== wanted) select.value = "";
                 this.selectionChanged();
+                camera_selection_catalog_ready("camera_mapping_catalog_ready");
             },
             selected() { const id = document.getElementById("camera-mapping-list").value; return this.mappings.find(x => x.id === id) || this.builtins.find(x => x.id === id); },
             selectionChanged() { const selected = this.selected(); localStorage.setItem("camera.mapping", selected?.id || ""); document.getElementById("camera-mapping-copy").disabled = !selected; document.getElementById("camera-mapping-edit").disabled = !selected; document.getElementById("camera-mapping-edit").textContent = selected && !this.mappings.includes(selected) ? "View" : "Edit"; document.getElementById("camera-mapping-delete").disabled = !this.mappings.includes(selected); adjust(); },
@@ -4905,38 +4964,27 @@
             },
             writableParameters() {
                 return this.parameterCatalog().filter(item => !item.error && !item.readonly
-                    && (item.choices?.length || item.type_name === "toggle" || item.type_name === "range"))
+                    && item.id)
                     .sort((left, right) => (left.label || left.id).localeCompare(
                         right.label || right.id, undefined, {numeric: true, sensitivity: "base"}));
             },
             updateAddStep() {
                 const select = document.getElementById("camera-mapping-add-step");
                 const option = Array.from(select.options).find(option => option.value === "set");
-                option.disabled = !this.writableParameters().length;
+                option.disabled = Boolean(this.readOnly);
                 if (option.disabled && select.value === "set") select.value = "delay";
             },
             populateChoices(select, step, kind) {
                 const item = this.parameterCatalog().find(item => item.id === step.id);
-                if (kind === "parameter") {
-                    const options = this.writableParameters().map(item => new Option(`${item.label || item.name || item.id} (${item.id})`, item.id));
-                    if (!options.some(option => option.value === step.id)) {
-                        const missing = new Option(step.id ? `${step.id} (not available)` : "Select parameter…", step.id || "");
-                        missing.disabled = true;
-                        options.unshift(missing);
-                    }
-                    select.replaceChildren(...options);
-                    select.value = step.id || "";
-                    select.disabled = !this.writableParameters().length;
-                } else {
-                    const selected = String(step.value ?? "");
-                    const toggle = item?.type_name === "toggle";
-                    const choices = toggle ? ["0", "1"] : (item?.choices || []).map(String);
-                    if (!choices.includes(selected)) choices.unshift(selected);
-                    select.replaceChildren(...choices.map(choice => new Option(
-                        toggle && choice === "0" ? "Off" : toggle && choice === "1" ? "On" : choice, choice)));
-                    select.value = selected;
-                    select.disabled = !item || item.readonly || Boolean(item.error);
-                }
+                const list = select._choices || select;
+                const options = kind === "parameter"
+                    ? this.writableParameters().map(item => new Option(item.label || item.name || item.id, item.id))
+                    : (item?.type_name === "toggle" ? ["0", "1"] : (item?.choices || []).map(String))
+                        .map(choice => new Option(item?.type_name === "toggle" ? (choice === "0" ? "Off" : "On") : choice, choice));
+                list.replaceChildren(...options);
+                // A catalogue refresh updates suggestions, never text being edited.
+                if (!select._choices) select.value = kind === "parameter" ? step.id || "" : String(step.value ?? "");
+                select.disabled = Boolean(this.readOnly);
             },
             refreshChoices(select, step, kind) {
                 const cameraId = document.getElementById("camera-list").value;
@@ -4961,8 +5009,16 @@
                 if (!pending) return false;
                 this.pendingChoices = null;
                 if (pending.draft === this.draft && pending.action === this.action && pending.select.isConnected) {
-                    this.populateChoices(pending.select, pending.step, pending.kind);
-                    this.updateAddStep();
+                    const update = () => {
+                        if (pending.draft !== this.draft || pending.action !== this.action || !pending.select.isConnected) return;
+                        this.populateChoices(pending.select, pending.step, pending.kind);
+                        this.updateAddStep();
+                    };
+                    // Replacing datalist options closes the native popup. Wait
+                    // until the user leaves this field before updating it.
+                    if (pending.select._refreshSuggestions) pending.select._refreshSuggestions();
+                    if (document.activeElement === pending.select) pending.select.addEventListener("blur", update, {once: true});
+                    else update();
                     document.getElementById("camera-mapping-editor-status").textContent = "Camera choices refreshed.";
                 }
                 return true;
@@ -5011,40 +5067,98 @@
                         input.onchange = () => step.delay_ms = Number(input.value);
                         inputRow.append("Wait ", input, " ms");
                     } else {
-                        const select = document.createElement("select");
-                        const item = catalog.find(x => x.id === step.id);
-                        const unavailableStep = !item;
-                        this.populateChoices(select, step, "parameter");
-                        this.bindChoiceRefresh(select, step, "parameter");
-                        select.onchange = () => {
-                            step.id = select.value;
-                            step.value = "";
-                            this.renderSteps();
+                        const makeCombo = (kind, initial) => {
+                            const input = document.createElement("input");
+                            input.type = "text";
+                            input.value = initial;
+                            const list = document.createElement("datalist");
+                            list.id = `camera-mapping-${index}-${kind}-choices`;
+                            input.setAttribute("list", list.id);
+                            input._choices = list;
+                            this.populateChoices(input, step, kind);
+                            this.bindChoiceRefresh(input, step, kind);
+                            return [input, list];
                         };
-                        let value;
-                        if (item?.choices?.length || item?.type_name === "toggle") {
-                            value = document.createElement("select");
+                        const [parameter, parameters] = makeCombo("parameter", step.id || "");
+                        const initial = Array.isArray(step.value) ? step.value : [step.value ?? ""];
+                        const [value, values] = makeCombo("value", initial.join("; "));
+                        value.placeholder = "Values separated by ;";
+                        // The explicit dropdown appends to the list instead of
+                        // replacing the whole text like a native datalist would.
+                        value.removeAttribute("list");
+                        parameter.oninput = () => {
+                            step.id = parameter.value;
                             this.populateChoices(value, step, "value");
-                            this.bindChoiceRefresh(value, step, "value");
-                            value.onchange = () => step.value = item.type_name === "toggle" ? Number(value.value) : value.value;
-                        } else if (item?.type_name === "range") {
-                            value = document.createElement("input");
-                            value.type = "number";
-                            if (item.range) {
-                                value.min = item.range.minimum;
-                                value.max = item.range.maximum;
-                                value.step = item.range.increment;
-                            }
-                            value.value = step.value ?? item.value ?? 0;
-                            value.onchange = () => step.value = Number(value.value);
-                        } else {
-                            value = document.createElement("input");
-                            value.type = "text";
-                            value.value = step.value ?? "";
-                            value.onchange = () => step.value = value.value;
-                        }
-                        value.disabled = unavailableStep || Boolean(item?.readonly || item?.error);
-                        inputRow.append(select, value);
+                        };
+                        value.oninput = () => {
+                            const item = this.parameterCatalog().find(item => item.id === step.id);
+                            const numeric = ["toggle", "range"].includes(item?.type_name);
+                            const candidates = value.value.split(";").map(entry => entry.trim()).filter(Boolean)
+                                .map(entry => numeric && Number.isFinite(Number(entry)) ? Number(entry) : entry);
+                            step.value = candidates.length === 1 ? candidates[0] : candidates;
+                        };
+                        const optional = document.createElement("input");
+                        optional.type = "checkbox";
+                        optional.checked = step.optional === true;
+                        optional.disabled = Boolean(this.readOnly);
+                        optional.onchange = () => {
+                            if (optional.checked) step.optional = true;
+                            else delete step.optional;
+                        };
+                        const label = document.createElement("label");
+                        label.title = "Silently skip when the camera does not support this parameter or value.";
+                        label.append(optional, " Optional");
+                        const field = document.createElement("div");
+                        field.className = "mapping-value-field";
+                        const choices = document.createElement("div");
+                        choices.className = "mapping-value-suggestions";
+                        choices.hidden = true;
+                        const segment = () => {
+                            const cursor = value.selectionStart ?? value.value.length;
+                            const start = value.value.lastIndexOf(";", Math.max(0, cursor - 1)) + 1;
+                            const delimiter = value.value.indexOf(";", cursor);
+                            return {start, end: delimiter < 0 ? value.value.length : delimiter,
+                                query: value.value.slice(start, cursor).trim().toLowerCase()};
+                        };
+                        const suggest = () => {
+                            if (this.readOnly) return;
+                            const part = segment();
+                            const item = this.parameterCatalog().find(item => item.id === step.id
+                                || item.id === step.id.split("/").pop());
+                            const available = item?.type_name === "toggle" ? ["0", "1"] : (item?.choices || []).map(String);
+                            choices.replaceChildren();
+                            available.filter(choice => choice.toLowerCase().includes(part.query)).forEach(choice => {
+                                const button = document.createElement("button");
+                                button.type = "button";
+                                button.textContent = choice;
+                                button.onpointerdown = event => event.preventDefault();
+                                button.onclick = () => {
+                                    const replacement = (part.start ? " " : "") + choice;
+                                    value.value = value.value.slice(0, part.start) + replacement + value.value.slice(part.end);
+                                    value.oninput();
+                                    value.focus();
+                                    value.setSelectionRange(part.start + replacement.length, part.start + replacement.length);
+                                    choices.hidden = true;
+                                };
+                                choices.append(button);
+                            });
+                            choices.hidden = !choices.children.length;
+                        };
+                        const saveInput = value.oninput;
+                        value.oninput = () => {saveInput(); suggest();};
+                        value.onclick = suggest;
+                        value.onfocus = () => {suggest(); this.refreshChoices(value, step, "value");};
+                        value.onblur = () => {choices.hidden = true;};
+                        value.onkeydown = event => {
+                            if (event.key === "Escape" && !choices.hidden) {
+                                event.preventDefault(); event.stopPropagation(); choices.hidden = true;
+                            } else if (event.key === "ArrowDown") {event.preventDefault(); suggest();}
+                        };
+                        value._refreshSuggestions = () => {
+                            if (document.activeElement === value) suggest();
+                        };
+                        field.append(value, choices);
+                        inputRow.append(parameter, field, label, parameters, values);
                     }
                     const buttons = document.createElement("div");
                     buttons.className = "parameter-action-buttons";
@@ -5090,7 +5204,7 @@
             },
             addStep() {
                 const type = document.getElementById("camera-mapping-add-step").value;
-                if (this.readOnly || !this.draft || !["set", "delay"].includes(type) || (type === "set" && !this.writableParameters().length)) return;
+                if (this.readOnly || !this.draft || !["set", "delay"].includes(type)) return;
                 const action = this.draft.actions[this.action] ||= {steps: []};
                 action.steps.push(type === "delay" ? {delay_ms: 800} : {id: "", value: ""});
                 this.renderSteps();
@@ -5547,11 +5661,12 @@
                     this.populateScanDefaults();
                 }
                 const select = document.getElementById("camera-profile-list");
-                const wanted = data.saved_profile?.id || select.value || localStorage.getItem("control.camera.profile") || "";
+                const wanted = window.shared_camera_selection?.profile_id ?? (data.saved_profile?.id || select.value || localStorage.getItem("control.camera.profile") || "");
                 select.replaceChildren(new Option("No profile", ""));
                 this.profiles.forEach(profile => select.add(new Option(profile.name, profile.id)));
                 select.value = this.profiles.some(profile => profile.id === wanted) ? wanted : "";
                 this.updateSelection();
+                camera_selection_catalog_ready("camera_profile_catalog_ready");
             },
             receiveCameraConfig(config) {
                 if (config.camera?.id !== document.getElementById("camera-list").value) return;
@@ -5579,7 +5694,8 @@
                     this.renderEditor();
                 }
                 this.renderMetering();
-                if (!window.cameraMappings?.receiveConfigChoices() && window.cameraMappings?.draft) window.cameraMappings.renderSteps();
+                if (!window.cameraMappings?.receiveConfigChoices() && window.cameraMappings?.draft
+                    && !document.activeElement?.closest?.("#camera-mapping-steps")) window.cameraMappings.renderSteps();
             },
             receiveMetering(values) {
                 if (!this.cameraConfig) return;
@@ -5655,7 +5771,7 @@
                 document.getElementById("camera-profile-delete").disabled = !selected;
                 document.getElementById("camera-profile-edit").disabled = !selected;
                 document.getElementById("camera-profile-copy").disabled = !selected;
-                document.getElementById("camera-profile-description").textContent = selected?.description || "Profiles define camera settings used while shooting and focusing. They are stored on the Digie35 server; the selected profile is remembered only in this browser.";
+                document.getElementById("camera-profile-description").textContent = selected?.description || "Profiles define camera settings used while shooting and focusing. They are stored on the Digie35 server; the active selection is shared by connected browsers.";
                 localStorage.setItem("control.camera.profile", selected?.id || "");
                 this.syncMode();
                 this.renderMetering();

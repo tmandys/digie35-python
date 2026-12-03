@@ -17,13 +17,17 @@ methods = [node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) 
 ns = {'camera_value': camera_value, 'logical_value': logical_value, 'CameraControlError': RuntimeError, 'PROFILE_ENTRY_ACTIONS': PROFILE_ENTRY_ACTIONS,
       'validate_camera_action_steps': validate_camera_action_steps, 'logging': logging, 're': re,
       'time': SimpleNamespace(sleep=lambda seconds: None),
-      'gp': SimpleNamespace(GP_OK=0, gp_widget_get_child_by_name=lambda config, name: (0, config[name]))}
+      'gp': SimpleNamespace(GP_OK=0, gp_widget_get_child_by_name=lambda config, name: (0, config[name]) if name in config else (-1, None))}
 class GPhotoError(Exception):
     def __init__(self, code):
         self.code = code
         super().__init__(f'gphoto error {code}')
 ns['gp'].GPhoto2Error = GPhotoError
 ns['gp'].GP_ERROR_CAMERA_BUSY = -110
+ns['gp'].GP_WIDGET_RADIO = 5
+ns['gp'].GP_WIDGET_MENU = 6
+ns['gp'].GP_WIDGET_RANGE = 3
+ns['gp'].GP_WIDGET_TOGGLE = 4
 exec(compile(ast.Module(body=methods, type_ignores=[]), str(path), 'exec'), ns)
 for name in ('GP_OPERATION_CAPTURE_PREVIEW', 'GP_OPERATION_CAPTURE_IMAGE', 'GP_OPERATION_CAPTURE_VIDEO',
              'GP_OPERATION_CAPTURE_AUDIO', 'GP_OPERATION_CONFIG', 'GP_OPERATION_TRIGGER_CAPTURE',
@@ -43,6 +47,7 @@ class Fake:
         def widget(name):
             return SimpleNamespace(get_value=lambda: self.values[name],
                 get_readonly=lambda: name in self.readonly,
+                get_type=lambda: 2,
                 set_value=lambda value: (self.values.update({name: value}), self.events.append((name, value))))
         self._camera = SimpleNamespace(get_config=lambda: {name: widget(name) for name in self.values},
             get_single_config=widget, set_config=lambda config: None,
@@ -70,6 +75,61 @@ for name in names:
 
 
 class EntryTests(unittest.TestCase):
+    def test_value_alternatives_choose_first_supported_without_trial_writes(self):
+        camera = Fake()
+        original = camera._camera.get_config
+        def config():
+            result = original()
+            widget = result['aperture']
+            widget.get_type = lambda: ns['gp'].GP_WIDGET_RADIO
+            widget.count_choices = lambda: 2
+            widget.get_choice = lambda i: ['8', '4'][i]
+            return result
+        camera._camera.get_config = config
+        step = {'id': 'aperture', 'value': ['missing', '4', '8']}
+        mapping = {'actions': {'after_open': {'steps': [step]}}}
+        camera.run_camera_action('camera', mapping, 'after_open')
+        self.assertEqual(camera.events, [('aperture', '4')])
+        step['value'] = ['missing']
+        step['optional'] = True
+        camera.run_camera_action('camera', mapping, 'after_open')
+        self.assertEqual(len(camera.events), 1)
+        step['optional'] = False
+        with self.assertRaisesRegex(RuntimeError, 'No supported value'):
+            camera.run_camera_action('camera', mapping, 'after_open')
+
+    def test_optional_steps_skip_unsupported_but_keep_following_steps(self):
+        camera = Fake()
+        camera.readonly.add('auto')
+        original = camera._camera.get_config
+        def config():
+            result = original()
+            result['aperture'].get_type = lambda: ns['gp'].GP_WIDGET_RADIO
+            result['aperture'].count_choices = lambda: 1
+            result['aperture'].get_choice = lambda i: '8'
+            return result
+        camera._camera.get_config = config
+        steps = [{'id': 'missing', 'value': 'x', 'optional': True},
+                 {'id': 'auto', 'value': 0, 'optional': True},
+                 {'id': 'aperture', 'value': 'unsupported', 'optional': True},
+                 {'id': 'after', 'value': 1, 'optional': True}]
+        mapping = {'actions': {'after_open': {'steps': steps}}}
+        validate_camera_action_steps('after_open', steps)
+        camera.run_camera_action('camera', mapping, 'after_open')
+        self.assertEqual(camera.events, [('after', 1)])
+        steps[0]['optional'] = False
+        with self.assertRaisesRegex(RuntimeError, 'not available'):
+            camera.run_camera_action('camera', mapping, 'after_open')
+
+    def test_optional_supported_write_failure_is_not_swallowed(self):
+        camera = Fake()
+        def fail(config):
+            raise RuntimeError('write failed')
+        camera._camera.set_config = fail
+        mapping = {'actions': {'after_open': {'steps': [{'id': 'after', 'value': 1, 'optional': True}]}}}
+        with self.assertRaisesRegex(RuntimeError, 'write failed'):
+            camera.run_camera_action('camera', mapping, 'after_open')
+
     def test_calibration_reports_all_mismatches_and_read_errors(self):
         camera = Fake()
         profile = {'parameters': {name: {'id': name, 'modes': {

@@ -10,6 +10,10 @@ mappings:
           # TODO: just test
           - id: viewfinder
             value: 1
+            optional: true
+          - id: output
+            value: TFT + PC
+            optional: true
       enter_mf:
         steps:
           - id: focusmode
@@ -23,7 +27,7 @@ mappings:
       meter_exposure:
         steps:
           - id: eosremoterelease
-            value: Press Half
+            value: [Press Half, Press Half MF]
           - delay_ms: 800
           - id: eosremoterelease
             value: Release Half

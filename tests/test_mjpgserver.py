@@ -4,6 +4,7 @@ import io
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 spec = importlib.util.spec_from_file_location(
@@ -28,6 +29,50 @@ def handler(path, buffer=None):
 
 
 class MjpgTests(unittest.TestCase):
+    def test_backpressure_skips_old_frames_without_blocking_other_clients(self):
+        buffer = mjpg.FrameBuffer()
+        buffer.write(memoryview(b"\xff\xd8first"))
+        draining = threading.Event()
+        release = threading.Event()
+        received = []
+        h = handler("/stream", buffer)
+        def pending():
+            draining.set()
+            return 100 if not release.is_set() else 0
+        h._stream_pending_bytes = pending
+        class Output:
+            def write(self, data):
+                if data.startswith(b"\xff\xd8"):
+                    received.append(data)
+                    if len(received) == 2:
+                        buffer.stop()
+        h.wfile = Output()
+        thread = threading.Thread(target=h.do_GET, daemon=True)
+        thread.start()
+        try:
+            self.assertTrue(draining.wait(1))
+            buffer.write(memoryview(b"\xff\xd8obsolete"))
+            buffer.write(memoryview(b"\xff\xd8latest"))
+            snapshot = handler("/snapshot", buffer)
+            snapshot.do_GET()
+            self.assertEqual(snapshot.wfile.getvalue(), b"\xff\xd8latest")
+            self.assertEqual(received, [b"\xff\xd8first"])
+            release.set()
+            thread.join(2)
+            self.assertEqual(received, [b"\xff\xd8first", b"\xff\xd8latest"])
+        finally:
+            release.set()
+            buffer.stop()
+            thread.join(2)
+        self.assertFalse(thread.is_alive())
+
+    def test_stalled_queue_has_bounded_wait(self):
+        h = handler("/stream")
+        h._stream_pending_bytes = lambda: 100
+        with patch.object(mjpg.time, "monotonic", side_effect=[0, 11]):
+            with self.assertRaises(TimeoutError):
+                h._wait_stream_drain()
+
     def test_aborted_snapshot_closes_connection_without_second_response(self):
         buffer = mjpg.FrameBuffer()
         buffer.write(memoryview(b"\xff\xd8image"))

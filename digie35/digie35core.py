@@ -186,9 +186,11 @@ class ExtensionBoard:
         self._initialized = True
 
     def __del__(self):
-        if self._mainboard:
-            self._mainboard.assign_extension_board(None)
+        # A subclass may fail (e.g. reading EEPROM) before calling our __init__.
+        mainboard = getattr(self, "_mainboard", None)
         self._mainboard = None
+        if mainboard is not None:
+            mainboard.assign_extension_board(None)
 
     def close(self):
         # logging.getLogger().debug("%s" % __name__)

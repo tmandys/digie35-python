@@ -6,7 +6,7 @@ const html = fs.readFileSync(require('node:path').join(__dirname, '../digie35/ht
 function setup() {
     const elements = {'camera-list': {value: 'camera-a'}};
     const calls = [];
-    const context = {window: {}, structuredClone, setTimeout() {},
+    const context = {camera_selection_catalog_ready() {}, window: {}, structuredClone, setTimeout() {},
         localStorage: {getItem: () => null},
         Option: function(text, value) {this.text = text; this.value = value;},
         document: {getElementById: id => elements[id] ||= {focus() {}, replaceChildren() {}, add() {}}},

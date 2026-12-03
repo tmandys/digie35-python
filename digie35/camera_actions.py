@@ -24,7 +24,6 @@ def validate_camera_action_steps(action, steps):
     """Only flat parameter, delay and profile steps are executable."""
     if not isinstance(steps, list):
         raise ValueError("Camera action steps must be a list")
-    logging.getLogger().debug(f"validate_camera_action_steps: {action}, {steps}")
     for step in steps:
         if not isinstance(step, dict):
             raise ValueError("Invalid camera-action step")
@@ -34,8 +33,12 @@ def validate_camera_action_steps(action, steps):
             delay = step["delay_ms"]
             if isinstance(delay, (int, float)) and not isinstance(delay, bool) and math.isfinite(delay):
                 continue
-        if set(step) == {"id", "value"} and isinstance(step["id"], str) and step["id"] and step["value"] is not None:
-            continue
+        if ({"id", "value"} <= set(step) <= {"id", "value", "optional"}
+                and isinstance(step.get("optional", False), bool)) and isinstance(step["id"], str) and step["id"] and step["value"] is not None:
+            values = step["value"] if isinstance(step["value"], list) else [step["value"]]
+            if values and all(isinstance(value, (str, int, float)) and
+                              (not isinstance(value, float) or math.isfinite(value)) for value in values):
+                continue
         raise ValueError(f"Action: [{action}]. Use a parameter, Wait, or Apply profile parameters step; nested actions are not supported. {steps}")
     count = sum(step.get("apply_profile") is True for step in steps)
     if action in PROFILE_ENTRY_ACTIONS.values():

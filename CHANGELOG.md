@@ -1,3 +1,14 @@
+v0.9.2 (2026-12-02)
+==================
+
+  - reversible desktop power-key configuration in digie35_install/uninstall
+    for labwc, Wayfire and Openbox; preserves unrelated user configuration
+  - support pishutdown on newer Raspberry Pi OS and the legacy shutdown helper
+    on Bookworm; remove fake-process suppression of the system power dialog
+  - reload labwc automatically in a desktop session, or via SIGHUP over SSH
+    when exactly one labwc process belongs to the current user
+  - avoid a secondary destructor AttributeError when EEPROM initialization fails
+
 v0.9 (2026-11-18)
 =================
 
@@ -44,6 +55,7 @@ Fixes
   - .description.txt optional in film directory
   - Eject direction not affected by reverse sense
   - use last volume even after server restart
+  - digie35_install adjusts rights to parent directories to satisfy nginx
 
 v0.8 (2025-04-24)
 =================

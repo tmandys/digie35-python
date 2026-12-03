@@ -28,6 +28,7 @@ __licence__ = "MIT"
 __version__ = "0.9"
 
 import argparse
+from digie35.power_button import find_shutdown_helper
 from digie35.camera_actions import PROFILE_ENTRY_ACTIONS, validate_camera_action_steps
 from digie35.camera_parameters import camera_value, logical_value, logical_catalog
 
@@ -783,7 +784,6 @@ class CameraWrapper:
                 performed = []
                 for index, step in enumerate(steps, 1):
                     phase = f"step {index}/{len(steps)}: {step!r}"
-                    logging.getLogger().debug("Camera action %s: %s", action, phase)
                     if not isinstance(step, dict):
                         raise CameraControlError("Invalid camera-action step")
                     if step.get("apply_profile") is True:
@@ -803,9 +803,42 @@ class CameraWrapper:
                     config = self._camera.get_config()
                     status, widget = gp.gp_widget_get_child_by_name(config, identifier.rsplit("/", 1)[-1])
                     if status < gp.GP_OK:
+                        if step.get("optional"):
+                            continue
                         raise CameraControlError(f"Camera parameter is not available: {identifier}")
                     if widget.get_readonly():
+                        if step.get("optional"):
+                            continue
                         raise CameraControlError(f"Camera parameter is read-only: {identifier}")
+                    candidates = value if isinstance(value, list) else [value]
+                    widget_type = widget.get_type()
+                    choices = ([widget.get_choice(i) for i in range(widget.count_choices())]
+                               if widget_type in (gp.GP_WIDGET_RADIO, gp.GP_WIDGET_MENU) else None)
+                    supported = False
+                    for candidate in candidates:
+                        if widget_type in (gp.GP_WIDGET_RANGE, gp.GP_WIDGET_TOGGLE):
+                            try:
+                                candidate = float(candidate)
+                            except (TypeError, ValueError):
+                                continue
+                            if widget_type == gp.GP_WIDGET_TOGGLE:
+                                if candidate not in (0, 1):
+                                    continue
+                                candidate = int(candidate)
+                            else:
+                                minimum, maximum, increment = widget.get_range()
+                                if not minimum <= candidate <= maximum:
+                                    continue
+                        if choices is not None and candidate not in choices:
+                            continue
+                        value = candidate
+                        supported = True
+                        break
+                    if not supported:
+                        if step.get("optional"):
+                            continue
+                        raise CameraControlError(f"No supported value for camera parameter {identifier}: {candidates!r}")
+                    logging.getLogger().debug("Camera action %s: %s", action, phase)
                     widget.set_value(value)
                     self._camera.set_config(config)
                     performed.append({"id": identifier, "value": value})
@@ -1008,6 +1041,7 @@ class CameraWrapper:
             result["folder_remove_dir"] = (self._camera_abilities.folder_operations & gp.GP_FOLDER_OPERATION_REMOVE_DIR) != 0
         finally:
             self._close_camera()
+        self._selected_camera_state = dict(result)
         return result
 
     def _do_download(self, wire_trigger, started_timestamp, download, delete, project_id, film_id, camera_filepath, target_filename, websocket, client_context, **kwargs):
@@ -2241,6 +2275,7 @@ def safe_call(func, **kwargs):
 
 global ws_control_clients
 ws_control_clients = set()
+camera_selection = {"profile_id": "", "mapping_id": "", "mode": "mf"}
 
 async def ws_control_handler(websocket, path):
     global VERSION_INFO
@@ -2420,6 +2455,21 @@ async def ws_control_handler(websocket, path):
                             reply = camera.get_camera_config()
                         case "REFRESH_CAMERA_CONFIG":
                             reply = camera.refresh_camera_config(params.get("camera_id"))
+                        case "SET_CAMERA_SELECTION":
+                            selected_profile = params.get("profile_id", "")
+                            selected_mapping = params.get("mapping_id", "")
+                            mode = params.get("mode", "mf")
+                            if mode not in ("mf", "af", "focus"):
+                                raise ValueError("Invalid camera mode")
+                            if selected_profile:
+                                camera_profiles.get(selected_profile)
+                            if selected_mapping:
+                                camera_mappings.get(selected_mapping)
+                            camera_selection.update(profile_id=selected_profile, mapping_id=selected_mapping, mode=mode)
+                            reply = dict(camera_selection)
+                            for client in ws_control_clients.copy():
+                                if client is not websocket:
+                                    await send(client, {"cmd": "CAMERA_SELECTION", "payload": reply})
                         case "LIST_CAMERA_PROFILES":
                             reply = camera_profiles.list()
                             reply["default_profile"] = camera._match_default_camera_profile(use_camera=False)
@@ -2448,6 +2498,10 @@ async def ws_control_handler(websocket, path):
                             mapping = camera_mappings.get(params["mapping_id"]) if params.get("mapping_id") else None
                             reply = camera.enter_camera_profile(
                                 profile, params.get("camera_id"), mode, mapping=mapping)
+                            if mode in ("mf", "af", "focus") and not reply.get("errors") and not reply.get("check", {}).get("errors") and not reply.get("check", {}).get("mismatches"):
+                                camera_selection.update(profile_id=params.get("id", ""), mapping_id=params.get("mapping_id", ""), mode=mode)
+                                for client in ws_control_clients.copy():
+                                    await send(client, {"cmd": "CAMERA_SELECTION", "payload": dict(camera_selection)})
                         case "RUN_CAMERA_ACTION":
                             mapping = camera_mappings.get(params.get("mapping_id"))
                             reply = camera.run_camera_action(
@@ -2546,7 +2600,10 @@ async def ws_control_handler(websocket, path):
                             reply["verbosity"] = logger_helper.getLevel()
                             if cmd == "HELLO":
                                 reply["client_count"] = len(ws_control_clients)
+                                reply["camera_selection"] = dict(camera_selection)
                                 reply["usbpreview"] = camera._camera_preview
+                                selected = getattr(camera, "_selected_camera_state", None)
+                                reply["selected_camera"] = selected if selected and selected["id"] == camera._camera_id else None
                                 reply["preset_list"] = camera.list_presets()
                                 reply["file_template_list"] = camera.list_file_templates()
                         case "BYE":
@@ -2753,7 +2810,7 @@ async def ws_logger_handler(websocket, path):
 
 SLEEP_INTERVAL = [0.2, 1.0, 3.0]
 last_button_state = None
-SHUTDOWN_HELPER = "lxde-pi-shutdown-helper"
+SHUTDOWN_HELPER = None
 SHUTDOWN_OPTION = None
 
 def on_sleep_button():
@@ -2783,7 +2840,7 @@ def on_sleep_button():
                             logging.getLogger().debug("Going to shutdown")
                             subprocess.call(['shutdown', '-h', 'now'], shell=False)
                         elif SHUTDOWN_OPTION == "HELPER":
-                            if subprocess.call(['pgrep', '-f', SHUTDOWN_HELPER, '-x']) != 0:
+                            if subprocess.call(['pgrep', '-f', '-x', re.escape(SHUTDOWN_HELPER)]) != 0:
                                 logging.getLogger().debug("Call shutdown helper")
                                 subprocess.Popen([SHUTDOWN_HELPER])
                     result = True
@@ -2916,8 +2973,8 @@ def main():
     argParser.add_argument("-e", "--preview-delay", dest="preview_delay", metavar="msec", type=int, default=100, help=f"Delay in ms when capturing preview from camera, default: %(default)s")
     argParser.add_argument("-l", "--logfile", dest="logFile", metavar="FILEPATH", help="Logging file, default: stderr")
     argParser.add_argument("-b", "--board", choices=["HEAD", "GULP", "NIKI", "ALPHA"], type=str.upper, default="HEAD", help=f"Board name, default: %(default)s")
-    argParser.add_argument("-s", "--shutdown", choices=["OFF", "ON", "HELPER"], type=str.upper, default="OFF", help=f"Shutdown when side button is pressed between {SLEEP_INTERVAL[1]}-{SLEEP_INTERVAL[2]} secs, ON..quietly via 'shutdown', HELPER..via GUI '{SHUTDOWN_HELPER}', default: %(default)s")
-    argParser.add_argument("--system-power-button", dest="system_power_button", action="store_true", help="Do not block system RPI 5 power button handler")
+    argParser.add_argument("-s", "--shutdown", choices=["OFF", "ON", "HELPER"], type=str.upper, default="OFF", help=f"Shutdown when side button is pressed between {SLEEP_INTERVAL[1]}-{SLEEP_INTERVAL[2]} secs, ON..quietly via 'shutdown', HELPER..via pishutdown or lxde-pi-shutdown-helper, default: %(default)s")
+    argParser.add_argument("--system-power-button", dest="system_power_button", action="store_true", help="Compatibility option: desktop power-button handling is now configured by digie35_install --system-power-button")
     argParser.add_argument("-m", "--mainboard", choices=["GPIOZERO", "RPIGPIO", "SIMULATOR",], type=str.upper, default="GPIOZERO", help=f"Mainboard library name, default: %(default)s")
     argParser.add_argument("-v", "--verbose", action="count", default=0, help="verbose output")
     argParser.add_argument("--logger-port", dest="wsLoggerPort", metavar="PORT", type=int, default=8401, help=f"Websocket logger listener port, when 0 then disable logger, default: %(default)s")
@@ -3010,30 +3067,18 @@ def main():
     else:
         logging.getLogger().info("Image analyzer disabled")
 
-    shutdown_helper_process = None
-    if is_rpi5 and not args.system_power_button:
-        # rpi5 power button is handled by more services (wayfire, lxde, ..) and result is calling /bin/pwrkey
-        # which has test to run just once so we call fake dummy script to pretend pwrkey
-        if shutil.which(SHUTDOWN_HELPER):
-            fake_process_name = "digie35_" + SHUTDOWN_HELPER
-            # add abspath as PATH is not set during boot when systemd services starting
-            fake_process_name = os.path.join(os.path.dirname(os.path.abspath(__file__)), fake_process_name)
-            if shutil.which(fake_process_name):
-                logging.getLogger().debug(f"Starting shutdown helper: %s" % (fake_process_name))
-                shutdown_helper_process = subprocess.Popen([fake_process_name])
-                logging.getLogger().debug(f"subprocess pid: %d" % (shutdown_helper_process.pid))
-                # signal.signal(signal.SIGTERM, on_terminate)  # we have global handler
-            else:
-                logging.getLogger().error(f"Shutdown helper not found: %s" % (fake_process_name))
+    if args.system_power_button:
+        logging.getLogger().warning("Desktop power-button handling is configured by digie35_install --system-power-button; this server option no longer changes it")
 
     # systemd kill service via SIGTERM
     signal.signal(signal.SIGTERM, on_terminate)
 
     global SHUTDOWN_OPTION
+    SHUTDOWN_HELPER = find_shutdown_helper()
     SHUTDOWN_OPTION = args.shutdown
-    if args.shutdown == "HELPER" and not shutil.which(SHUTDOWN_HELPER):
+    if args.shutdown == "HELPER" and not SHUTDOWN_HELPER:
         SHUTDOWN_OPTION = "OFF"
-        logging.getLogger().error(f"Helper executable '%s' not found. Shutdown set to OFF" % (SHUTDOWN_HELPER, ))
+        logging.getLogger().error("Neither pishutdown nor lxde-pi-shutdown-helper found. Shutdown set to OFF")
 
 
     #if args.configFile:
@@ -3080,9 +3125,6 @@ def main():
         if frame_buffer != None:
             frame_buffer.stop()
             httpd.shutdown()
-        if shutdown_helper_process != None:
-            logging.getLogger().debug(f"Terminate shutdown helper, pid: %d" % (shutdown_helper_process.pid))
-            shutdown_helper_process.terminate()
         # print_object_references("camera", camera)
         del camera
         digitizer.close()   # there are references so force destructor

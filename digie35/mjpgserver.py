@@ -6,6 +6,13 @@ import time
 import datetime
 import logging
 import json
+import socket
+import array
+try:
+    import fcntl
+    import termios
+except ImportError:  # Non-POSIX development hosts use write-time pacing only.
+    fcntl = termios = None
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from threading import Condition, Thread
 from urllib.parse import unquote, urlparse, parse_qs
@@ -144,6 +151,37 @@ StreamingHandler extent http.server.SimpleHTTPRequestHandler class to handle mjp
 class StreamingHandler(SimpleHTTPRequestHandler):
     timeout = 10  # Bound socket writes when a client stops receiving.
 
+    def _configure_stream_socket(self):
+        connection = getattr(self, "connection", None)
+        if connection is not None:
+            connection.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 32 * 1024)
+
+    def _stream_pending_bytes(self):
+        connection = getattr(self, "connection", None)
+        if connection is None or fcntl is None or not hasattr(termios, "TIOCOUTQ"):
+            return 0
+        pending = array.array("i", [0])
+        fcntl.ioctl(connection.fileno(), termios.TIOCOUTQ, pending, True)
+        return pending[0]
+
+    def _wait_stream_drain(self):
+        deadline = time.monotonic() + self.timeout
+        while not self.frames_buffer.stop_flag and self._stream_pending_bytes() > 0:
+            if time.monotonic() >= deadline:
+                raise TimeoutError("Preview client did not drain its send queue")
+            time.sleep(0.01)
+
+    def _wait_stream_headroom(self, duration):
+        # Leave 20% of the measured frame delivery time free for control traffic.
+        # Waiting releases the shared frame lock; no per-client frame backlog.
+        deadline = time.monotonic() + duration * 0.25
+        with self.frames_buffer.condition:
+            while not self.frames_buffer.stop_flag:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                self.frames_buffer.condition.wait(remaining)
+
     def __init__(self, frames_buffer, snapshot_list, *args):
         self.frames_buffer = frames_buffer
         self.snapshot_list = snapshot_list
@@ -173,6 +211,7 @@ class StreamingHandler(SimpleHTTPRequestHandler):
         path = unquote(parsed.path[1:])
         logging.getLogger().log(logging.DEBUG-1, f"path: %s, query: %s" % (path, query_params))
         if path == 'stream':
+            self._configure_stream_socket()
             self.send_response(200)
             self.send_header('Age', 0)
             self.send_header('Cache-Control', 'no-cache, no-store, private')
@@ -197,12 +236,15 @@ class StreamingHandler(SimpleHTTPRequestHandler):
                         # it's available, pick it up
                         frame = self.frames_buffer.frame
                     # Send immutable bytes outside the shared buffer lock.
+                    delivery_started = time.monotonic()
                     self.wfile.write(b'--FRAME\r\n')
                     self.send_header('Content-Type', 'image/jpeg')
                     self.send_header('Content-Length', len(frame))
                     self.end_headers()
                     self.wfile.write(frame)
                     self.wfile.write(b'\r\n')
+                    self._wait_stream_drain()
+                    self._wait_stream_headroom(time.monotonic() - delivery_started)
                     # count frames
                     frame_count += 1
                     # calculate FPS every 5s

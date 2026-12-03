@@ -392,11 +392,42 @@ python_stdlib=$(/usr/bin/python3 -c 'import sysconfig; print(sysconfig.get_path(
 sudo rm -f -- "$python_stdlib/EXTERNALLY-MANAGED"
 ```
 
-- RPI5 power button is handled by system
+- RPi 5 power button and desktop shutdown dialog
 
-KEY_POWER event can be monitored by `evtest`. It is handled by lxde and firewire which executes `/bin/pwrkey`
-and opens GUI window to select Shutdown or Restart. This function must be disabled because it is handled
-by `digie35_server`. So it executes fake script to prevent `pwrkey` execution.
+`digie35_install -i` reserves the desktop power key for Digie35 in the current
+user's labwc, Wayfire and Openbox configurations, when available. It replaces
+only the power-key action with a no-op; `KEY_POWER` remains available to Digie35
+through evdev. The other keyboard shortcuts (including the shutdown menu) remain
+unchanged. This supports both Bookworm desktops and Trixie/labwc.
+
+Original actions are saved in marked comments inside each configuration.
+Repeated installation preserves them. `digie35_install -u` restores those actions
+without discarding unrelated edits. If the installer created a user configuration
+from a system template, uninstall removes it only if there were no other edits.
+An edited Digie35 block is reported as a conflict rather than overwritten.
+System configuration files are never changed.
+
+When invoked in an identified active labwc session, install/uninstall runs
+`labwc --reconfigure` automatically after saving the configuration. Over SSH,
+it finds processes named exactly `labwc` belonging to the current user and sends
+SIGHUP only when exactly one exists. With zero or multiple instances, another
+active Wayland compositor, or a failed reload, it prints instructions to reload
+manually or log out and back in. No sudo is used for desktop reloads.
+Other desktops require a new login session.
+To keep or restore the desktop's power-button behavior while keeping Digie35
+installed, use `digie35_install -i --system-power-button`.
+The old server option of that name remains accepted but only prints a migration
+warning; desktop bindings are now controlled by the installer.
+
+For a GULP >= 1.03 on RPi 5, EEPROM `pwr_button=1` selects the Pi's power-button
+input instead of the original GPIO4 sleep button. With `digie35_server -s HELPER`,
+releasing it after 1 to less than 3 seconds opens `pishutdown`, or the older
+`lxde-pi-shutdown-helper` if `pishutdown` is unavailable. `-s OFF` disables that
+shutdown action. This does not change the Pi's firmware-level long-press behavior.
+
+The old fake helper process is no longer started. Recent `/usr/bin/pwrkey` scripts
+can interpret an existing `pishutdown` process as a request to shut down directly,
+so impersonating the process is not a safe way to suppress the desktop dialog.
 
 - OS started from SSD connected to NVMe/PCI port on RPI5
 

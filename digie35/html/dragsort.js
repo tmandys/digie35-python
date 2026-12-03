@@ -1,1 +1,1 @@
-/home/pi/work/digie35-python/contrib/dragsort/dist/dragsort.js
+../../contrib/dragsort/dist/dragsort.js

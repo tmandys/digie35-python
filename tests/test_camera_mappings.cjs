@@ -6,6 +6,8 @@ const html = fs.readFileSync(require('node:path').join(__dirname, '../digie35/ht
 function element() {
     return {children: [], options: [], value: '', isConnected: true, style: {},
         append(...items) {this.children.push(...items);},
+        setAttribute(name, value) {this[name] = value;},
+        removeAttribute(name) {delete this[name];},
         add(item) {this.options.push(item);},
         replaceChildren(...items) {this.children = items; this.options = items;}};
 }
@@ -47,14 +49,14 @@ test('toggle labels stay On/Off after refreshing choices and retain numeric valu
     const step = {id: 'af', value: 1};
     m.draft.actions.focus.steps = [step];
     m.renderSteps();
-    const value = elements['camera-mapping-steps'].children[0].children[0].children[1];
-    assert.deepEqual(Array.from(value.options, item => item.text), ['Off', 'On']);
+    const value = elements['camera-mapping-steps'].children[0].children[0].children[1].children[0];
+    assert.deepEqual(Array.from(value._choices.options, item => item.text), ['Off', 'On']);
     m.refreshChoices(value, step, 'value');
     m.receiveConfigChoices();
-    assert.deepEqual(Array.from(value.options, item => item.text), ['Off', 'On']);
+    assert.deepEqual(Array.from(value._choices.options, item => item.text), ['Off', 'On']);
     assert.equal(value.value, '1');
     value.value = '0';
-    value.onchange();
+    value.oninput();
     assert.equal(step.value, 0);
 });
 
@@ -117,41 +119,39 @@ test('mode restrictions block actions, include MF Assist, and preserve Wait-only
     assert.equal(definition.modes, undefined);
 });
 
-test('parameter addition is disabled without the selected camera catalogue; Wait still works', () => {
-    const {mapping: m, elements, context} = setup();
+test('parameter and value can be entered offline and optional survives rerender', () => {
+    const {mapping: m, elements} = setup();
     elements['camera-list'].value = '';
+    m.addStep();
+    let controls = elements['camera-mapping-steps'].children[0].children[0].children;
+    controls[0].value = 'output';
+    controls[0].oninput();
+    controls[1].children[0].value = 'TFT + PC';
+    controls[1].children[0].oninput();
+    controls[2].children[0].checked = true;
+    controls[2].children[0].onchange();
     m.renderSteps();
-    assert.equal(elements['camera-mapping-add-step'].options[0].disabled, true);
-    assert.equal(elements['camera-mapping-add-step'].value, 'delay');
-    m.addStep();
-    assert.equal(m.draft.actions.focus.steps[0].delay_ms, 800);
-    elements['camera-mapping-add-step'].value = 'set';
-    m.addStep();
-    assert.equal(m.draft.actions.focus.steps.length, 1);
-    elements['camera-list'].value = 'other-camera';
-    m.updateAddStep();
-    assert.equal(elements['camera-mapping-add-step'].options[0].disabled, true);
-    elements['camera-list'].value = 'camera-a';
-    context.cameraProfiles.cameraConfig.parameters[0].readonly = true;
-    m.updateAddStep();
-    assert.equal(elements['camera-mapping-add-step'].options[0].disabled, true);
+    controls = elements['camera-mapping-steps'].children[0].children[0].children;
+    assert.equal(controls[0].value, 'output');
+    assert.equal(m.draft.actions.focus.steps[0].value, 'TFT + PC');
+    assert.equal(controls[1].children[0].disabled, false);
+    assert.equal(controls[2].children[0].checked, true);
+    assert.equal(m.draft.actions.focus.steps[0].optional, true);
+    controls[2].children[0].checked = false;
+    controls[2].children[0].onchange();
+    assert.equal('optional' in m.draft.actions.focus.steps[0], false);
 });
-test('new parameter step has an enabled selector; missing choices are explicitly disabled', () => {
+
+test('suggestions do not overwrite text during a camera refresh', () => {
     const {mapping: m, elements} = setup();
     m.addStep();
-    const row = elements['camera-mapping-steps'].children[0];
-    const select = row.children[0].children[0];
-    assert.equal(select.disabled, false);
-    assert.equal(select.options[0].disabled, true);
-    assert.equal(select.options[1].value, 'iso');
-    assert.equal(select.options.length, 2);
-    select.value = 'iso';
-    select.onchange();
-    assert.equal(m.draft.actions.focus.steps[0].id, 'iso');
-    m.populateChoices(select, {id: 'missing'}, 'parameter');
-    assert.equal(select.options[0].disabled, true);
-    assert.equal(select.disabled, false);
+    const controls = elements['camera-mapping-steps'].children[0].children[0].children;
+    assert.equal(controls[0]._choices.options[0].value, 'iso');
+    controls[0].value = 'future-parameter';
+    m.populateChoices(controls[0], m.draft.actions.focus.steps[0], 'parameter');
+    assert.equal(controls[0].value, 'future-parameter');
 });
+
 test('opening mapping choices refreshes camera catalogue without resetting values or step order', () => {
     const {mapping: m, context, calls} = setup();
     const step = {id: 'iso', value: '100'};
@@ -162,7 +162,7 @@ test('opening mapping choices refreshes camera catalogue without resetting value
     assert.equal(calls[0][0], 'REFRESH_CAMERA_CONFIG');
     context.cameraProfiles.cameraConfig.parameters[0].choices = ['200', '400'];
     assert.equal(m.receiveConfigChoices(), true);
-    assert.deepEqual(Array.from(select.options, option => option.value), ['100', '200', '400']);
+    assert.deepEqual(Array.from(select.options, option => option.value), ['200', '400']);
     assert.equal(step.value, '100');
     assert.equal(m.draft.actions.focus.steps[1].delay_ms, 800);
     assert.equal(select.value, '100');
@@ -263,4 +263,42 @@ test('built-in View reuses the editor without mutation; Copy restores editing', 
     m.addStep();
     assert.equal(m.draft.actions.meter_exposure.steps.length, 3);
     assert.equal(builtin.actions.meter_exposure.steps.length, 2);
+});
+
+
+test('refresh leaves the focused datalist untouched until blur', () => {
+    const {mapping: m, context, elements} = setup();
+    const step = {id: 'iso', value: '100'};
+    m.draft.actions.focus.steps = [step];
+    m.renderSteps();
+    const input = elements['camera-mapping-steps'].children[0].children[0].children[1].children[0];
+    let blur;
+    input.addEventListener = (event, callback) => {assert.equal(event, 'blur'); blur = callback;};
+    context.document.activeElement = input;
+    m.refreshChoices(input, step, 'value');
+    context.cameraProfiles.cameraConfig.parameters[0].choices = ['400'];
+    m.receiveConfigChoices();
+    assert.deepEqual(Array.from(input._choices.options, x => x.value), ['100', '200']);
+    input.value = 'custom';
+    blur();
+    assert.deepEqual(Array.from(input._choices.options, x => x.value), ['400']);
+    assert.equal(input.value, 'custom');
+});
+
+test('suggestions replace only the segment at the cursor and preserve ordering', () => {
+    const {mapping: m, elements} = setup();
+    const step = {id:'iso', value:['100','2','400']};
+    m.draft.actions.focus.steps = [step];
+    m.renderSteps();
+    const [input, choices] = elements['camera-mapping-steps'].children[0].children[0].children[1].children;
+    input.focus = () => {};
+    input.setSelectionRange = (start) => {input.selectionStart = start;};
+    input.selectionStart = 6;
+    input.onclick();
+    assert.deepEqual(Array.from(choices.children, x => x.textContent), ['200']);
+    choices.children[0].onclick();
+    assert.equal(input.value, '100; 200; 400');
+    assert.deepEqual(Array.from(step.value), ['100','200','400']);
+    input.value = '100; ; 400'; input.selectionStart = 5; input.onclick();
+    assert.equal(choices.children.length, 2);
 });

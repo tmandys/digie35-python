@@ -1478,7 +1478,7 @@ class GulpExtensionBoardMemory(GulpBoardMemory):
     CUSTOM_MAP = [
         ("led1", "number", 1, "LED connected to slot 1", LED_WHITE, {0: "none", LED_WHITE: "white", LED_IR: "IR"}),
         ("led2", "number", 1, "LED connected to slot 2", 0, {0: "none", LED_IR: "IR", LED_RGB: "RGB"}),
-        ("pwr_button", "number", 1, "Power button on RPI 5 board driven by Sleep button", 0),
+        ("pwr_button", "number", 1, "Sleep button input: 0 = GPIO4, 1 = Raspberry Pi 5 power button (onboard or externally wired)", 1),
 
     ]
 

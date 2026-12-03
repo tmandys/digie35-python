@@ -35,6 +35,7 @@ import locale
 import shutil
 import shlex
 import stat
+from digie35.power_button import configure_power_button
 
 def run(command, *, allowed_codes=(0,), **kwargs):
     """Stop on failed commands; callers explicitly allow expected nonzero results."""
@@ -47,6 +48,24 @@ def run(command, *, allowed_codes=(0,), **kwargs):
             print(result.stderr.decode("utf-8", errors="replace"), file=sys.stderr)
         sys.exit(f"Command failed ({result.returncode}): {shlex.join(command)}")
     return result
+
+
+def ensure_web_traversal(project_dir, log):
+    """Allow traversal through the project directory and its parents only.
+
+    Package contents already carry their installed permissions. Uninstall leaves
+    these directory permissions alone because their original state is unknown.
+    """
+    path = os.path.realpath(project_dir)
+    directories = []
+    while path != os.path.dirname(path):
+        directories.append(path)
+        path = os.path.dirname(path)
+    for path in reversed(directories):
+        if stat.S_IMODE(os.stat(path).st_mode) & 0o111 != 0o111:
+            log(f"Allowing web path traversal: {path}")
+            run(["sudo", "chmod", "a+x", "--", path])
+
 
 def main():
     locale.setlocale(locale.LC_ALL, 'C')
@@ -65,6 +84,7 @@ def main():
     argParser.add_argument("-w", "--httpd", choices=["none", WWW_DIR, NGINX_CONF_DIR], type=str.lower, default=NGINX_CONF_DIR, help=f"How configure http server related stuff "+WWW_DIR+"..make links in /var/www/html, "+NGINX_CONF_DIR+"..make config), default: %(default)s")
     argParser.add_argument("-r", "--restart_services", action="store_true", help="Just restart running services")
     argParser.add_argument("-v", "--verbose", action="count", default=0, help="verbose output")
+    argParser.add_argument("--system-power-button", action="store_true", help="Keep/restore the desktop power-button action instead of reserving it for Digie35")
     argParser.add_argument("--version", action="version", version=f"%s" % __version__)
 
     args = argParser.parse_args()
@@ -80,7 +100,7 @@ def main():
         if args.verbose:
             print(s)
 
-    PROJ_DIR=os.path.dirname(os.path.abspath(sys.modules[__name__].__file__))
+    PROJ_DIR=os.path.dirname(os.path.realpath(sys.modules[__name__].__file__))
     # system service
     # SYSTEMD_DIR=/lib/systemd/system
     # user service
@@ -155,6 +175,7 @@ def main():
     if (args.install):
         log("Installing...")
         run(["mkdir", "-p", CONFIG_DIR])
+        configure_power_button(not args.system_power_button)
         for svc in disabled_services:
             log("Disabling service: %s" % svc)
             run(["systemctl", "--user", "stop", svc+".service"], allowed_codes=(0, 5))  # unit may not exist
@@ -210,6 +231,7 @@ def main():
                     run(["systemctl", "--user", "enable", svc2+".service"])
                     run(["systemctl", "--user", "start", svc2+".service"])
         if args.httpd == WWW_DIR:
+            ensure_web_traversal(PROJ_DIR, log)
             for f in list(www_pages):
                 tgt = www_pages[f]
                 tgt.append(f)
@@ -235,6 +257,7 @@ def main():
                 run(["sudo", "rm", "-f", f2])
                 run(["sudo", "ln", "-s", f, f2])
         elif args.httpd == NGINX_CONF_DIR:
+            ensure_web_traversal(PROJ_DIR, log)
             log("Installing nginx stuff")
             for cfg in nginx_configs:
                 run(["sudo", "cp", PROJ_DIR + "/nginx/" + cfg, NGINX_CONF_DIR + "/conf.d/"])
@@ -263,6 +286,8 @@ def main():
 
     else:
         log("Uninstalling...")
+        configure_power_button(False)
+        # Do not revoke web traversal permissions: their original state is unknown.
         for f in disabled_gvfs:
             backup = os.path.join(CONFIG_DIR, f + ".mode")
             path = "/usr/lib/gvfs/" + f
