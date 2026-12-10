@@ -6,6 +6,7 @@ CAMERA_ACTION_LABELS = {
     "after_open": "After camera open",
     "enter_mf": "Enter MF profile",
     "enter_af": "Enter AF profile",
+    "before_capture": "Before capture",
     "meter_exposure": "Meter exposure",
     "autofocus": "Autofocus",
     "focus_near_1": "Focus nearer — small step",
@@ -29,6 +30,8 @@ def validate_camera_action_steps(action, steps):
             raise ValueError("Invalid camera-action step")
         if set(step) == {"apply_profile"} and step["apply_profile"] is True:
             continue
+        if set(step) == {"comment"} and isinstance(step["comment"], str) and step["comment"].strip():
+            continue
         if set(step) == {"delay_ms"}:
             delay = step["delay_ms"]
             if isinstance(delay, (int, float)) and not isinstance(delay, bool) and math.isfinite(delay):
@@ -39,7 +42,7 @@ def validate_camera_action_steps(action, steps):
             if values and all(isinstance(value, (str, int, float)) and
                               (not isinstance(value, float) or math.isfinite(value)) for value in values):
                 continue
-        raise ValueError(f"Action: [{action}]. Use a parameter, Wait, or Apply profile parameters step; nested actions are not supported. {steps}")
+        raise ValueError(f"Action: [{action}]. Use a parameter, Wait, Comment, or Apply profile parameters step; nested actions are not supported. {steps}")
     count = sum(step.get("apply_profile") is True for step in steps)
     if action in PROFILE_ENTRY_ACTIONS.values():
         if count != 1:

@@ -1136,6 +1136,7 @@
     #camera-mapping-steps .parameter-actions { flex-wrap: wrap; margin-left: 0; gap: 8px; }
     #camera-mapping-steps .parameter-actions > label { width: auto; flex: 0 0 auto; white-space: nowrap; }
     #camera-mapping-steps .parameter-actions > input[type="text"] { width: 24ch; flex: 0 0 24ch; }
+    #camera-mapping-steps textarea.mapping-comment { flex: 1 1 32ch; height: auto; min-height: 0; max-height: 4.8em; resize: none; overflow-y: auto; }
     .mapping-value-field { position: relative; flex: 1 1 28ch; min-width: 18ch; max-width: 38ch; }
     .mapping-value-field input { width: 100%; box-sizing: border-box; }
     .mapping-value-suggestions { position: absolute; z-index: 20; top: 100%; left: 0; min-width: 100%; max-height: 14em; overflow-y: auto; background: white; color: black; border: 1px solid #888; box-shadow: 0 3px 8px #0003; }
@@ -1778,7 +1779,7 @@
                         <small id="camera-mapping-editor-status" class="hint"></small>
                         <div class="vertical-spacer"></div>
                         <div class="form-group vertical-spacer">
-                            <div class="input-row" data-mapping-edit><label for="camera-mapping-add-step" accesskey="a"><u>A</u>dd step</label><select id="camera-mapping-add-step" style="flex:1"><option value="set">Set camera parameter</option><option value="delay">Wait</option></select><button type="button" onclick="cameraMappings.addStep()">Add</button></div>
+                            <div class="input-row" data-mapping-edit><label for="camera-mapping-add-step" accesskey="a"><u>A</u>dd step</label><select id="camera-mapping-add-step" style="flex:1"><option value="set">Set camera parameter</option><option value="delay">Wait</option><option value="comment">Comment</option></select><button type="button" onclick="cameraMappings.addStep()">Add</button></div>
                         </div>
                         <div class="camera-profile-parameter">
                             <div class="dialog-actions"><button type="button" data-mapping-edit onclick="cameraMappings.save()">Save changes</button><button id="camera-mapping-editor-close" type="button" onclick="cameraMappings.cancel()">Cancel</button></div>
@@ -4226,22 +4227,23 @@
 
     window.autoFocus = {
         running: false, cancelled: false,
-        pair() {
+        pairs() {
             const actions = window.cameraMappings?.selected?.()?.actions || {};
-            for (const level of [1, 2, 3]) {
+            // Start with the largest available movement.  Small relative focus
+            // commands are often rounded away by focus-by-wire lenses, so an AF
+            // scan would otherwise measure the same position repeatedly.
+            return [3, 2, 1].flatMap(level => {
                 const near = `focus_near_${level}`, far = `focus_far_${level}`;
-                if ([near, far].every(action => actions[action]?.steps?.some(step => step?.id && step.value !== undefined)
-                    && (!actions[action].modes || actions[action].modes.includes("mf")))) {
-                    return {near, far};
-                }
-            }
-            return null;
+                return [near, far].every(action => actions[action]?.steps?.some(step => step?.id && step.value !== undefined)
+                    && (!actions[action].modes || actions[action].modes.includes("mf"))) ? [{near, far, level}] : [];
+            });
         },
+        pair() { return this.pairs()[0] || null; },
         available() {
             return !this.running && window.cameraProfiles?.selectedMode() === "focus"
                 && Boolean(this.pair()) && Boolean(window.snapshot_marker_position)
                 && Boolean(window.snapshot_frame) && Boolean(window.snapshot_canvas_ctx)
-                && Boolean(window.capabilities?.vision) && Boolean(window.control_socket?.readyState === window.control_socket.OPEN)
+                && Boolean(window.capabilities?.vision) && Boolean(window.control_socket?.readyState === 1)
                 && !window.camera_capture_in_progress && !window.camera_action_in_progress;
         },
         update() {
@@ -4285,60 +4287,84 @@
             return this.score(window.snapshot_frame?.sequence ?? 0);
         },
         async run() {
-            const pair = this.pair();
-            if (!pair) throw new Error("The selected mapping has no focus-near/focus-far pair.");
+            const pairs = this.pairs();
+            if (!pairs.length) throw new Error("The selected mapping has no focus-near/focus-far pair.");
             document.getElementById("snapshot-focus-cb").checked = true;
             clear_focus_score();
             redraw_snapshot_marker();
-            const initialSequence = window.snapshot_frame?.sequence ?? 0;
-            let best = {score: await this.score(initialSequence), position: 0};
-            const startingScore = best.score;
-            let position = 0;
-            let finalScore = startingScore;
-            const better = score => score > best.score * 1.005;
-            const step = async (action, delta) => {
-                const score = await this.move(action);
-                finalScore = score;
-                position += delta;
-                update_status_info(`AF: ${score.toFixed(1)} (${position > 0 ? "far" : position < 0 ? "near" : "start"})`, "AF");
-                if (better(score)) best = {score, position};
-                return score;
-            };
-            const finish = async (limited = false) => {
-                const target = best.position;
-                while (position !== target) {
-                    const delta = position < target ? 1 : -1;
-                    finalScore = await this.move(delta > 0 ? pair.far : pair.near);
+
+            // Search a local maximum with one pair of relative commands.  Probe
+            // both sides before choosing a direction: the first probe alone can
+            // be a noisy score or already be beyond the contrast maximum.
+            const search = async (pair, limit, phase) => {
+                const initialSequence = window.snapshot_frame?.sequence ?? 0;
+                const startScore = await this.score(initialSequence);
+                let position = 0;
+                let finalScore = startScore;
+                const step = async (action, delta, report = true) => {
+                    const score = await this.move(action);
+                    finalScore = score;
                     position += delta;
+                    if (report) update_status_info(`AF ${phase}: ${score.toFixed(1)} (${position > 0 ? "far" : position < 0 ? "near" : "start"})`, "AF");
+                    return score;
+                };
+                const moveTo = async target => {
+                    while (position !== target) {
+                        const delta = position < target ? 1 : -1;
+                        await step(delta > 0 ? pair.far : pair.near, delta, false);
+                    }
+                };
+                const returnToBest = async () => {
+                    while (position !== best.position) {
+                        const delta = position < best.position ? 1 : -1;
+                        const score = await step(delta > 0 ? pair.far : pair.near, delta, false);
+                        // Relative PTP drives are not perfectly reversible.  A
+                        // return move can therefore be the best actual position.
+                        // Keep it rather than silently continuing past it.
+                        if (score > best.score * 1.005) {
+                            best = {score, position};
+                            break;
+                        }
+                    }
+                };
+
+                const farScore = await step(pair.far, 1);
+                await step(pair.near, -1, false); // back near the starting point
+                const nearScore = await step(pair.near, -1);
+                const candidates = [
+                    {score: startScore, position: 0},
+                    {score: farScore, position: 1, action: pair.far, delta: 1},
+                    {score: nearScore, position: -1, action: pair.near, delta: -1},
+                ];
+                let best = candidates.reduce((winner, candidate) => candidate.score > winner.score ? candidate : winner);
+                // Do not follow a direction whose apparent improvement is only noise.
+                if (best.position && best.score <= startScore * 1.005) best = candidates[0];
+                await moveTo(best.position);
+                if (finalScore > best.score * 1.005) {
+                    best = {...best, score: finalScore, position};
                 }
-                // Relative lens steps need not be perfectly reversible:
-                // report the measurement at the actual final position.
-                return {score: finalScore, bestScore: best.score, position, limited};
+
+                let limited = false;
+                if (best.action) {
+                    for (let count = 0; count < limit; count++) {
+                        const score = await step(best.action, best.delta);
+                        if (score > best.score * 1.005) {
+                            best = {score, position, action: best.action, delta: best.delta};
+                        } else {
+                            break; // crossed the peak; return to the best measured position
+                        }
+                        if (count === limit - 1) limited = true;
+                    }
+                    await returnToBest();
+                }
+                return {score: finalScore, bestScore: best.score, limited};
             };
 
-            // Probe both sides of the starting position.  One action is used
-            // throughout, so reversal does not depend on body-specific step sizes.
-            const farScore = await step(pair.far, 1);
-            let direction;
-            if (farScore > startingScore * 1.005) {
-                direction = pair.far;
-            } else {
-                await step(pair.near, -1); // Return approximately to the start.
-                const nearScore = await step(pair.near, -1);
-                if (nearScore > startingScore * 1.005) {
-                    direction = pair.near;
-                } else {
-                    return finish();
-                }
-            }
-            for (let count = 0; count < 32; count++) {
-                const previousBest = best.score;
-                const score = await step(direction, direction === pair.far ? 1 : -1);
-                if (score <= previousBest * 1.005) {
-                    return finish();
-                }
-            }
-            return finish(true);
+            // Coarse movement finds the slope reliably; the next smaller pair
+            // refines the result without leaving the lens on the far side of a peak.
+            let result = await search(pairs[0], 16, "coarse");
+            if (pairs[1]) result = await search(pairs[1], 4, "fine");
+            return result;
         },
         async start() {
             if (this.running) { this.cancelled = true; return; }
@@ -4911,7 +4937,8 @@
             },
             runAction(action) {
                 const mapping = this.selected();
-                if (!mapping?.actions?.[action]?.steps?.length || !this.modeAllowed(mapping.actions[action])) return;
+                if (!mapping?.actions?.[action]?.steps?.some(step => step.comment === undefined)
+                    || !this.modeAllowed(mapping.actions[action])) return;
                 this.lastActionError = null;
                 window.camera_action_in_progress = true;
                 window.camera_capture_in_progress = true;
@@ -5059,6 +5086,20 @@
                     inputRow.className = "input-row parameter-actions";
                     if (step.apply_profile === true) {
                         inputRow.append("Apply profile parameters — uses the target mode (MF, AF or Focus)");
+                    } else if (step.comment !== undefined) {
+                        const label = document.createElement("label");
+                        label.textContent = "Comment";
+                        const comment = document.createElement("textarea");
+                        comment.className = "mapping-comment";
+                        comment.placeholder = "Explain why this action or value is needed";
+                        comment.value = step.comment;
+                        comment.disabled = Boolean(this.readOnly);
+                        const updateRows = () => {
+                            comment.rows = Math.min(3, Math.max(1, comment.value.split(/\r?\n/).length));
+                        };
+                        updateRows();
+                        comment.oninput = () => { step.comment = comment.value; updateRows(); };
+                        inputRow.append(label, comment);
                     } else if (step.delay_ms !== undefined) {
                         const input = document.createElement("input");
                         input.type = "number";
@@ -5204,15 +5245,20 @@
             },
             addStep() {
                 const type = document.getElementById("camera-mapping-add-step").value;
-                if (this.readOnly || !this.draft || !["set", "delay"].includes(type)) return;
+                if (this.readOnly || !this.draft || !["set", "delay", "comment"].includes(type)) return;
                 const action = this.draft.actions[this.action] ||= {steps: []};
-                action.steps.push(type === "delay" ? {delay_ms: 800} : {id: "", value: ""});
+                action.steps.push(type === "delay" ? {delay_ms: 800}
+                    : type === "comment" ? {comment: ""} : {id: "", value: ""});
                 this.renderSteps();
             },
             add() { this.draft = {schema_version: 1, name: "", actions: {}}; this.open(); },
             copy() { const selected = this.selected(); if (!selected) return; this.draft = structuredClone(selected); delete this.draft.id; delete this.draft.mapping_version; this.draft.schema_version = 1; this.draft.name = ""; this.open(); },
             edit() { const selected = this.selected(); if (!selected) return; this.draft = structuredClone(selected); this.open(!this.mappings.includes(selected)); },
             save() { if (this.readOnly || !this.draft) return; this.draft.name = document.getElementById("camera-mapping-name").value.trim(); if (!this.draft.name) return;
+                if (Object.values(this.draft.actions).some(value => (value.steps || []).some(step => step.comment !== undefined && !String(step.comment).trim()))) {
+                    document.getElementById("camera-mapping-editor-status").textContent = "Comments cannot be empty.";
+                    return;
+                }
                 if (Object.entries(this.draft.actions).some(([action, value]) => this.isEntryAction(action) && (value.steps || []).filter(step => step.apply_profile === true).length !== 1)) {
                     document.getElementById("camera-mapping-editor-status").textContent = "Entry actions require exactly one Apply profile parameters step.";
                     return;
@@ -6497,11 +6543,15 @@
                     }
                     params.preset = document.getElementById("preset-list").value;
                     params.save_preview = document.getElementById("save-preview-cb").checked;
+                    const profileMode = window.cameraProfiles?.selectedMode?.() || "mf";
                     const profile = window.cameraProfiles?.selected?.();
+                    const mapping = window.cameraMappings?.selected?.();
+                    params.camera_mode = profileMode;
                     if (profile) {
                         params.camera_profile_id = profile.id;
-                        params.camera_profile_mode = window.cameraProfiles.selectedMode();
+                        params.camera_profile_mode = profileMode;
                     }
+                    if (mapping) params.camera_mapping_id = mapping.id;
                     params.negative = document.getElementById("stream-invert-cb").checked;
                     params.flipped = document.getElementById("stream-flip-cb").checked;
                     const val = get_radio_button_value("stream-rotate");

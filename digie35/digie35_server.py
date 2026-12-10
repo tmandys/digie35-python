@@ -117,6 +117,9 @@ class CameraWrapper:
         # It will later be the source for the camera-profile editor.
         self._camera_config_catalog = []
         self._camera_config_list = {}
+        # Enumerating PTP widgets is slow on some cameras. Cache successful
+        # and failed capability entries per camera until explicitly refreshed.
+        self._camera_config_catalog_cache = {}
         self._capture_in_progress = False
         self._camera_action = None
         if kwargs["fifopath"] != None:
@@ -271,7 +274,7 @@ class CameraWrapper:
                 raise CameraControlError(f"Cannot reinit camera: %s" % model)
             time.sleep(0.2*count)
 
-    def _read_camera_config_catalog(self):
+    def _read_camera_config_catalog(self, force=False):
         """Read the complete libgphoto2 configuration catalogue.
 
         The snapshot is made while the camera is open, so a later websocket
@@ -279,6 +282,10 @@ class CameraWrapper:
         are accepted. Some proprietary widgets can fail independently; retain
         those catalogue entries with an error instead of failing the camera.
         """
+        if not force and self._camera_id in self._camera_config_catalog_cache:
+            self._camera_config_catalog, self._camera_config_list = self._camera_config_catalog_cache[self._camera_id]
+            logging.getLogger().debug("Using cached %d camera configuration items for %s", len(self._camera_config_catalog), self._camera_id)
+            return
         logging.getLogger().debug("gp.gp_camera_list_config()")
         config_list = gp.check_result(gp.gp_camera_list_config(self._camera))
         catalog = []
@@ -338,6 +345,8 @@ class CameraWrapper:
 
         self._camera_config_catalog = catalog
         self._camera_config_list = lookup
+        if self._camera_id:
+            self._camera_config_catalog_cache[self._camera_id] = (catalog, lookup)
         logging.getLogger().debug("Read %d camera configuration items", len(catalog))
 
     @staticmethod
@@ -432,17 +441,57 @@ class CameraWrapper:
         return list(self._camera_config_catalog)
 
     def get_metering_values(self):
-        """Return the lightweight, current-value part of the camera catalogue.
+        """Return only logical parameters selected for the Metering overlay.
 
-        This deliberately has no knowledge of profiles.  The browser owns the
-        choice of displayed parameters and may consume this part of any camera
-        response (a mapping action or capture).
+        Raw gphoto2 configuration is intentionally not returned here: its
+        complete catalogue is large and would make every capture response slow.
         """
+        matched = self._match_default_camera_profile()
+        displayed = {
+            parameter["id"] for parameter in matched["parameters"]
+            if parameter.get("default", {}).get("display")
+        }
         return [
             {key: item[key] for key in ("id", "occurrence", "value", "kind") if key in item}
-            for item in self._camera_config_catalog + logical_catalog(self._match_default_camera_profile())
-            if "value" in item
+            for item in logical_catalog(matched)
+            if item["id"] in displayed and "value" in item
         ]
+
+    def _read_metering_values(self):
+        """Refresh only built-in parameters marked for Metering/Display.
+
+        Capability metadata remains cached. This reads the current value of
+        just the small Display set after an action, rather than enumerating
+        the complete gphoto2 configuration catalogue.
+        """
+        matched = self._match_default_camera_profile()
+        for parameter in matched["parameters"]:
+            if not parameter.get("default", {}).get("display"):
+                continue
+            item = parameter.get("camera_parameter")
+            if not item or item.get("error"):
+                continue
+            try:
+                widget = self._camera.get_single_config(item["id"])
+                item["value"] = self._camera_config_value(widget.get_value())
+            except Exception as error:
+                logging.getLogger().debug(
+                    "Cannot refresh metering item %s: %s", item["id"], error)
+        return self.get_metering_values()
+
+    def read_metering(self, camera_id):
+        """Read current Display/Metering values without changing camera state."""
+        if not camera_id:
+            raise CameraControlError("Select a camera before reading metering")
+        if self._capture_in_progress:
+            raise CameraControlError("Capture in progress")
+        self._acquire_capture_lock("read_metering")
+        try:
+            self._open_camera(camera_id)
+            return {"metering": self._read_metering_values()}
+        finally:
+            self._close_camera()
+            self._release_capture_lock("read_metering")
 
     def get_camera_config(self):
         """Return the last raw-widget snapshot plus the built-in profile match.
@@ -483,7 +532,7 @@ class CameraWrapper:
             # Refresh the complete widget tree even when Live View holds the
             # session open: mode-dependent choices can otherwise stay cached.
             self._camera.get_config()
-            self._read_camera_config_catalog()
+            self._read_camera_config_catalog(force=True)
             return self.get_camera_config()
         finally:
             self._close_camera()
@@ -765,8 +814,8 @@ class CameraWrapper:
         if modes is not None and ("mf" if mode == "focus" else mode) not in modes:
             raise CameraControlError("Camera action %s is not available in mode %s" % (action, mode))
         validate_camera_action_steps(action, steps)
-        if not isinstance(steps, list) or not steps:
-            raise CameraControlError("The selected mapping has no %s action" % action)
+        if not isinstance(steps, list) or not any("comment" not in step for step in steps):
+            raise CameraControlError("The selected mapping has no executable %s action" % action)
         profile_steps = sum(isinstance(step, dict) and step.get("apply_profile") is True for step in steps)
         if action in PROFILE_ENTRY_ACTIONS.values():
             if profile_steps != 1 or profile is None or PROFILE_ENTRY_ACTIONS.get(profile_mode) != action:
@@ -786,6 +835,10 @@ class CameraWrapper:
                     phase = f"step {index}/{len(steps)}: {step!r}"
                     if not isinstance(step, dict):
                         raise CameraControlError("Invalid camera-action step")
+                    if "comment" in step:
+                        # Documentation-only mapping step.  It deliberately
+                        # performs no PTP operation and is not reported as one.
+                        continue
                     if step.get("apply_profile") is True:
                         report = self._apply_camera_profile_open(profile, profile_mode)
                         performed.append({"profile": report})
@@ -800,12 +853,13 @@ class CameraWrapper:
                     identifier, value = step.get("id"), step.get("value")
                     if not isinstance(identifier, str) or not identifier or value is None:
                         raise CameraControlError("Camera action setting must have a parameter and value")
-                    config = self._camera.get_config()
-                    status, widget = gp.gp_widget_get_child_by_name(config, identifier.rsplit("/", 1)[-1])
-                    if status < gp.GP_OK:
+                    try:
+                        widget = self._camera.get_single_config(identifier.rsplit("/", 1)[-1])
+                    except gp.GPhoto2Error as error:
                         if step.get("optional"):
                             continue
-                        raise CameraControlError(f"Camera parameter is not available: {identifier}")
+                        raise CameraControlError(
+                            f"Camera parameter is not available: {identifier}") from error
                     if widget.get_readonly():
                         if step.get("optional"):
                             continue
@@ -840,15 +894,21 @@ class CameraWrapper:
                         raise CameraControlError(f"No supported value for camera parameter {identifier}: {candidates!r}")
                     logging.getLogger().debug("Camera action %s: %s", action, phase)
                     widget.set_value(value)
-                    self._camera.set_config(config)
+                    self._camera.set_single_config(identifier.rsplit("/", 1)[-1], widget)
                     performed.append({"id": identifier, "value": value})
                 phase = "refreshing configuration after all steps"
                 self._read_camera_config_catalog()
+                # Metering mappings may first make the camera update its
+                # exposure calculation.  Read only the display parameters
+                # afterwards; the catalog itself is intentionally cached.
+                metering = (self._read_metering_values()
+                            if action == "meter_exposure"
+                            else self.get_metering_values())
                 return {
                     "mapping_id": mapping.get("id"),
                     "action": action,
                     "steps": performed,
-                    "metering": self.get_metering_values(),
+                    "metering": metering,
                 }
             finally:
                 self._close_camera()
@@ -877,6 +937,15 @@ class CameraWrapper:
                     logging.getLogger().error(e, exc_info=True)
                     self._reinit_camera()
                 try:
+                    # The metadata cache already identifies this physical camera.
+                    # Do not retrieve its complete PTP configuration tree again:
+                    # Nikon Z bodies make that operation take several seconds.
+                    if self._camera_id in self._camera_config_catalog_cache:
+                        self._read_camera_config_catalog()
+                        self._get_battery_single()
+                        self._camera_counter += 1
+                        return
+
                     # Some EOS drivers populate proprietary widgets only when
                     # the complete configuration tree is first requested.
                     # Read that tree before enumerating individual widgets;
@@ -978,6 +1047,13 @@ class CameraWrapper:
         else:
             self._camera_battery = None
 
+    def _get_battery_single(self):
+        """Refresh battery without retrieving the complete configuration tree."""
+        try:
+            self._camera_battery = self._camera.get_single_config("batterylevel").get_value()
+        except Exception:
+            self._camera_battery = None
+
     def list_cameras(self):
         logging.getLogger().debug("gp.Camera.autodetect()")
         #callback_obj = gp.check_result(gp.use_python_logging())
@@ -1011,7 +1087,8 @@ class CameraWrapper:
         try:
             # Keep this in the explicit selection flow, not _open_camera:
             # internal config reads and actions also acquire camera sessions.
-            if "after_open" in (mapping or {}).get("actions", {}):
+            after_open = (mapping or {}).get("actions", {}).get("after_open")
+            if after_open and any("comment" not in step for step in after_open.get("steps", [])):
                 self.run_camera_action(camera_id, mapping, "after_open")
             result = {"model": self._camera_model, "id": self._camera_id, "battery": self._camera_battery}
             result["config_catalog_count"] = len(self._camera_config_catalog)
@@ -1360,39 +1437,34 @@ class CameraWrapper:
                         # shutter operation.  The reply itself arrives later,
                         # but its standalone payload can also be used by a
                         # following Half press or other camera action.
-                        self._read_camera_config_catalog()
-                        metering = self.get_metering_values()
+                        metering = []
                         count = 0
                         capturetarget = None
                         while True:
-                            camera_config = self._camera.get_config()
+                            capturetarget_cfg = None
+                            save_capturetarget = None
                             if 'capturetarget' in self._camera_config_list:
-                                # not supported on Sony, which always captures to memory
-                                # capturetarget options 
-                                # Choice: 0 Internal RAM
-                                # Choice: 1 Memory card
-                                logging.getLogger().debug("gp_widget_get_child_by_name('capturetarget')")
-                                capturetarget_cfg = gp.check_result(gp.gp_widget_get_child_by_name(camera_config, 'capturetarget'))
-                                #OK, capturetarget_cfg = camera_config.get_child_by_name("capturetarget")
-                                #logging.getLogger().debug("target: %s/%s" % (OK, self._dump(capturetarget_cfg)))
-                                save_capturetarget = gp.check_result(gp.gp_widget_get_value(capturetarget_cfg))
-                                #save_capturetarget = capturetarget_cfg.get_value()
-                                logging.getLogger().debug("savetarget: %s" % save_capturetarget)
-                                if kwargs.get("delete", True):
-                                    val = 0  # RAM
-                                else:
-                                    val = 1  # SD card
-                                logging.getLogger().debug("get choice: %s" % val)
-                                val_s = gp.check_result(gp.gp_widget_get_choice(capturetarget_cfg, val))
-                                if val_s != save_capturetarget:
-                                    logging.getLogger().debug("setvalue: %s" % val_s)
-                                    capturetarget_cfg.set_value(val_s)
-                                    self._camera.set_config(camera_config)
-                                else:
+                                # Do not retrieve the complete configuration tree here.
+                                # On Nikon Z bodies that costs seconds, while this one
+                                # virtual setting is all capture needs.
+                                try:
+                                    capturetarget_cfg = self._camera.get_single_config("capturetarget")
+                                    save_capturetarget = capturetarget_cfg.get_value()
+                                    logging.getLogger().debug("savetarget: %s", save_capturetarget)
+                                    choice_index = 0 if kwargs.get("delete", True) else 1
+                                    target_value = capturetarget_cfg.get_choice(choice_index)
+                                    if target_value != save_capturetarget:
+                                        logging.getLogger().debug("capturetarget: %s", target_value)
+                                        capturetarget_cfg.set_value(target_value)
+                                        self._camera.set_single_config("capturetarget", capturetarget_cfg)
+                                    else:
+                                        save_capturetarget = None
+                                except gp.GPhoto2Error as error:
+                                    # A listed virtual setting may still be unavailable in
+                                    # the active camera mode; capture can continue normally.
+                                    logging.getLogger().debug("Cannot read capturetarget: %s", error)
+                                    capturetarget_cfg = None
                                     save_capturetarget = None
-                            else:
-                                save_capturetarget = None
-                            # self._get_battery(camera_config)
 
                             try:
                                 if (self._camera_abilities.operations & gp.GP_OPERATION_CAPTURE_IMAGE) != 0:
@@ -1418,12 +1490,13 @@ class CameraWrapper:
                                 logging.getLogger().error(e, exc_info=True)
                                 # self._reinit_camera()
 
+                        metering = self._read_metering_values()
                         logging.getLogger().debug('Camera file path: {0}/{1}'.format(camera_filepath.folder, camera_filepath.name))
 
-                        if save_capturetarget != None:
-                            logging.getLogger().debug("restore target: %s" % save_capturetarget)
+                        if save_capturetarget is not None and capturetarget_cfg is not None:
+                            logging.getLogger().debug("restore target: %s", save_capturetarget)
                             capturetarget_cfg.set_value(save_capturetarget)
-                            self._camera.set_config(camera_config)
+                            self._camera.set_single_config("capturetarget", capturetarget_cfg)
 
                         fname, fext = os.path.splitext(camera_filepath.name)
                         tpl2 = self.validate_file_template(file_template["template_id"], file_template["values"], project_id, film_id, fname, started_timestamp.astimezone())
@@ -2429,16 +2502,29 @@ async def ws_control_handler(websocket, path):
                                 check_motorized_command(**params)
                             digitizer.prolongBacklight()
                             profile_id = params.get("camera_profile_id")
+                            profile_mode = params.get("camera_profile_mode", params.get("camera_mode", "mf"))
+                            if profile_mode not in ("mf", "af", "focus"):
+                                raise CameraControlError("Invalid capture profile mode")
                             profile_check = None
                             if profile_id:
-                                profile_mode = params.get("camera_profile_mode", "mf")
-                                if profile_mode not in ("mf", "af", "focus"):
-                                    raise CameraControlError("Invalid capture profile mode")
                                 profile_check = camera.check_camera_profile(
                                     camera_profiles.get(profile_id), params.get("camera_id"), profile_mode)
                             if profile_check and profile_check["blocking"]:
                                 reply = {"blocked": True, "camera_profile_check": profile_check}
                             else:
+                                # A mapping may opt into a pre-capture sequence.  Its
+                                # existing Available in setting controls which Digie35
+                                # modes run it; mappings themselves remain optional.
+                                mapping_id = params.get("camera_mapping_id")
+                                mapping = camera_mappings.get(mapping_id) if mapping_id else None
+                                before_capture = (mapping or {}).get("actions", {}).get("before_capture")
+                                mapping_mode = "mf" if profile_mode == "focus" else profile_mode
+                                if (not params.get("wire_trigger") and before_capture
+                                        and any("comment" not in step for step in before_capture.get("steps", []))
+                                        and (not before_capture.get("modes")
+                                             or mapping_mode in before_capture["modes"])):
+                                    camera.run_camera_action(
+                                        params.get("camera_id"), mapping, "before_capture", mode=profile_mode)
                                 reply = camera.capture(websocket, **params)
                                 if profile_id:
                                     reply["camera_profile_check"] = profile_check
@@ -2455,6 +2541,8 @@ async def ws_control_handler(websocket, path):
                             reply = camera.get_camera_config()
                         case "REFRESH_CAMERA_CONFIG":
                             reply = camera.refresh_camera_config(params.get("camera_id"))
+                        case "READ_METERING":
+                            reply = camera.read_metering(params.get("camera_id"))
                         case "SET_CAMERA_SELECTION":
                             selected_profile = params.get("profile_id", "")
                             selected_mapping = params.get("mapping_id", "")

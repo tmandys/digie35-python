@@ -71,34 +71,53 @@ mappings:
     mapping_version: 1
     name: Nikon DSLR / Z
     actions:
+      before_capture:
+        modes: [af]
+        steps:
+          - comment: "Nikon capture in Live View must use non-AF. Run AF separately before capture."
+          - id: autofocusdrive
+            value: 1
+      meter_exposure:
+        steps:
+          - delay_ms: 10
       autofocus:
         steps:
           - id: autofocusdrive
             value: 1
+      enter_mf:
+        steps:
+          - id: autofocus
+            value: "Off"
+          - apply_profile: true
+      enter_af:
+        steps:
+          - id: autofocus
+            value: "On"
+          - apply_profile: true
       focus_near_1:
         steps:
           - id: manualfocusdrive
-            value: -1
+            value: -250
       focus_near_2:
         steps:
           - id: manualfocusdrive
-            value: -3
+            value: -1000
       focus_near_3:
         steps:
           - id: manualfocusdrive
-            value: -7
+            value: -10000
       focus_far_1:
         steps:
           - id: manualfocusdrive
-            value: 1
+            value: 250
       focus_far_2:
         steps:
           - id: manualfocusdrive
-            value: 3
+            value: 1000
       focus_far_3:
         steps:
           - id: manualfocusdrive
-            value: 7
+            value: 10000
   # Sony ILCE-7 III and ILCE-7R III expose the same actions, with a smaller
   # signed manual-focus range (-7..7).  Other sampled Sony bodies expose only
   # the autofocus trigger or no gphoto action widget at all.
