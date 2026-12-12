@@ -10,3 +10,19 @@ index bc5edf9..48b03fe 100644
  
  cmd = ['pkg-config', '--modversion', 'libgphoto2']
  FNULL = open(os.devnull, 'w')
+diff --git a/src/gphoto2/widget.i b/src/gphoto2/widget.i
+index ad41f8d..71ae218 100644
+--- a/src/gphoto2/widget.i
++++ b/src/gphoto2/widget.i
+@@ -161,6 +161,10 @@ static int to_void(CameraWidget* widget, PyObject* input, void** output) {
+     case GP_WIDGET_MENU:
+     case GP_WIDGET_TEXT:
+     case GP_WIDGET_RADIO:
++      if (PyUnicode_Check(input)) {
++        *output = (void *)PyUnicode_AsUTF8(input);
++        return *output ? SWIG_OK : SWIG_ERROR;
++      }
+       return SWIG_AsCharPtrAndSize(input, (char**)output, NULL, NULL);
+     default:
+       PyErr_SetString(PyExc_RuntimeError, "Unsupported widget type");
+

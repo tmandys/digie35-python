@@ -17,4 +17,5 @@ Required
 - qrcode
 - tagify
 
-
+gphoto stuff is ready in integration branch "digie35" in libgphoto2 and python-gphoto2.
+So we do not need patch sources.

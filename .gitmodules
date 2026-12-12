@@ -10,9 +10,11 @@
 [submodule "contrib/libgphoto2"]
 	path = contrib/libgphoto2
 	url = git@github.com:tmandys/libgphoto2.git
+	branch = digie35
 [submodule "contrib/python-gphoto2"]
 	path = contrib/python-gphoto2
-	url = git@github.com:jim-easterbrook/python-gphoto2.git
+	url = git@github.com:tmandys/python-gphoto2.git
+	branch = digie35
 [submodule "contrib/gphoto2"]
 	path = contrib/gphoto2
 	url = git@github.com:gphoto/gphoto2.git

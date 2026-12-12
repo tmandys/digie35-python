@@ -54,7 +54,8 @@ if [ $MAKE_LIBGPHOTO2 ] ; then
 
     patch_version_in_configure libgphoto2 $VERSION
 
-    patch -u -N -p 1 -d $LIBGPHOTO2_DIR -i $SAVE_DIR/libgphoto2.diff
+    # we have required fixes already in "digie35" branch of forked repo
+    # patch -u -N -p 1 -d $LIBGPHOTO2_DIR -i $SAVE_DIR/libgphoto2.diff
 
     cd $LIBGPHOTO2_DIR
 
@@ -150,11 +151,15 @@ if [ $MAKE_PYTHON_GPHOTO2 ] ; then
     check_libgphoto2_version
 
     cd $SAVE_DIR/$TGT_DIR
-    patch -u -N -p 1 -d . -i $SAVE_DIR/python-gphoto2.diff
+    # we have required fixes already in "digie35" branch of forked repo
+    # patch -u -N -p 1 -d . -i $SAVE_DIR/python-gphoto2.diff
 
     #version in pyproject.toml dynamically from README.rst via swig
     # python-gphoto2 v\ 2.5.1
     sed -e "s/^\(python-gphoto2 [^0-9]*\)\(.*\)/\1$VERSION/" -i README.rst
+
+    # Do not reuse a wheel's embedded libgphoto2 from a previous build.
+    rm -rf build
 
     #LIBGPHOTO2_DIR=/home/pi/.local
     echo "Running SWIG"
@@ -164,7 +169,7 @@ if [ $MAKE_PYTHON_GPHOTO2 ] ; then
     GPHOTO2_ROOT=$LIBGPHOTO2_DIR pip install --user . -vvvv --debug
 
     echo "Building wheel"
-    GPHOTO2_ROOT=$LIBGPHOTO2_DIR python3 setup.py bdist_wheel
+    GPHOTO2_ROOT=$LIBGPHOTO2_DIR python3 -m pip wheel --no-deps --wheel-dir dist .
 
     cd $SAVE_DIR
 
