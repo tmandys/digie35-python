@@ -9,7 +9,7 @@ MAKE_GPHOTO2=
 SAVE_DIR=$(cd `dirname $0`; pwd)
 GPHOTO2_DIR=$SAVE_DIR/gphoto2
 LIBGPHOTO2_DIR=$SAVE_DIR/libgphoto2
-CONFIGURE_PARAMS="--prefix=$HOME/.local --enable-static"
+CONFIGURE_PARAMS="--prefix=$HOME/.local --enable-static --enable-vusb"
 
 red_color='\033[0;31m'
 yellow_color='\033[1;33m'
@@ -144,11 +144,56 @@ function check_libgphoto2_version() {
 
 }
 
+function create_bundled_gphoto2_pkgconfig() {
+    # python-gphoto2's setup.py sets PKG_CONFIG_PATH from GPHOTO2_ROOT.
+    # Point it at private metadata that refers to this build tree, rather
+    # than at installed or distro .pc files.  The wheel then bundles exactly
+    # the libgphoto2/camlib/iolib artefacts produced above (including vusb
+    # when configured with --enable-vusb).
+    local pkgconfig_dir
+    pkgconfig_dir=$(mktemp -d)
+    local lib_dir="$LIBGPHOTO2_DIR/libgphoto2/.libs"
+    local camlib_dir="$LIBGPHOTO2_DIR/camlibs/.libs"
+    local iolib_dir="$LIBGPHOTO2_DIR/libgphoto2_port/.libs"
+
+    if [ ! -d "$lib_dir" ] || [ ! -d "$camlib_dir" ] || [ ! -d "$iolib_dir" ]; then
+        echo "Missing libgphoto2 build artefacts; run the libgphoto2 build first." >&2
+        rm -rf "$pkgconfig_dir"
+        return 1
+    fi
+
+    cat > "$pkgconfig_dir/libgphoto2.pc" <<EOF
+prefix=$LIBGPHOTO2_DIR
+libdir=$lib_dir
+includedir=$LIBGPHOTO2_DIR
+driverdir=$camlib_dir
+Name: libgphoto2
+Description: Library for easy access to digital cameras (Digie35 build tree)
+Version: $VERSION
+Libs: -L\${libdir} -lgphoto2 -lgphoto2_port -lm
+Cflags: -I\${includedir}
+EOF
+    cat > "$pkgconfig_dir/libgphoto2_port.pc" <<EOF
+prefix=$LIBGPHOTO2_DIR
+libdir=$iolib_dir
+includedir=$LIBGPHOTO2_DIR
+driverdir=$iolib_dir
+Name: libgphoto2_port
+Description: Library for camera ports (Digie35 build tree)
+Version: 0.12.2
+Libs: -L\${libdir} -lgphoto2_port -lm
+Cflags: -I\${includedir}
+EOF
+    echo "$pkgconfig_dir"
+}
+
 if [ $MAKE_PYTHON_GPHOTO2 ] ; then
     echo -e "${yellow_color}Building python-gphoto2${no_color}"
     TGT_DIR=python-gphoto2
 
-    check_libgphoto2_version
+    # The wheel is built from contrib/libgphoto2, so it must not require
+    # a separately installed copy in ~/.local.
+    get_libgphoto2_version
 
     cd $SAVE_DIR/$TGT_DIR
     # we have required fixes already in "digie35" branch of forked repo
@@ -165,11 +210,14 @@ if [ $MAKE_PYTHON_GPHOTO2 ] ; then
     echo "Running SWIG"
     python3 developer/build_swig.py $LIBGPHOTO2_DIR
 
-    echo "Pip install: $LIBGPHOTO2_DIR"
-    GPHOTO2_ROOT=$LIBGPHOTO2_DIR pip install --user . -vvvv --debug
+    BUNDLED_GPHOTO2_PKGCONFIG=$(create_bundled_gphoto2_pkgconfig) || exit 1
+    trap 'rm -rf "$BUNDLED_GPHOTO2_PKGCONFIG"' EXIT
+
+    echo "Pip install with bundled libgphoto2 from: $LIBGPHOTO2_DIR"
+    GPHOTO2_ROOT=$BUNDLED_GPHOTO2_PKGCONFIG pip install --user . -vvvv --debug
 
     echo "Building wheel"
-    GPHOTO2_ROOT=$LIBGPHOTO2_DIR python3 -m pip wheel --no-deps --wheel-dir dist .
+    GPHOTO2_ROOT=$BUNDLED_GPHOTO2_PKGCONFIG python3 -m pip wheel --no-deps --wheel-dir dist .
 
     cd $SAVE_DIR
 

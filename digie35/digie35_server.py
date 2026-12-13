@@ -892,7 +892,9 @@ class CameraWrapper:
                         if step.get("optional"):
                             continue
                         raise CameraControlError(f"No supported value for camera parameter {identifier}: {candidates!r}")
-                    logging.getLogger().debug("Camera action %s: %s", action, phase)
+                    logging.getLogger().debug(
+                        "Camera action %s: %s (widget_type=%r, value=%r [%s], choices=%r)",
+                        action, phase, widget_type, value, type(value).__name__, choices)
                     widget.set_value(value)
                     self._camera.set_single_config(identifier.rsplit("/", 1)[-1], widget)
                     performed.append({"id": identifier, "value": value})
