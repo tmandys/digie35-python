@@ -451,10 +451,15 @@ class CameraWrapper:
             parameter["id"] for parameter in matched["parameters"]
             if parameter.get("default", {}).get("display")
         }
+        # Older profiles display raw widget IDs, while newer profiles use
+        # logical IDs. Send both representations of the same measured values.
+        raw = [parameter["camera_parameter"] for parameter in matched["parameters"]
+               if parameter["id"] in displayed and parameter.get("camera_parameter")]
+        logical = [item for item in logical_catalog(matched) if item["id"] in displayed]
         return [
             {key: item[key] for key in ("id", "occurrence", "value", "kind") if key in item}
-            for item in logical_catalog(matched)
-            if item["id"] in displayed and "value" in item
+            for item in raw + logical
+            if "value" in item
         ]
 
     def _read_metering_values(self):
@@ -2073,7 +2078,13 @@ class CameraWrapper:
                         part_str = values[part_id][:max_length] if max_length > 0 else values[part_id]
                         values[part_id] = part_str
                 elif part_type == "number":
-                    if not editable or not part_id in values or not re.fullmatch("^\d+$", values[part_id]):
+                    # Capture validates twice; the first pass normalizes numbers
+                    # to int in this same values dictionary.
+                    number = values.get(part_id)
+                    valid_number = type(number) is int or (
+                        isinstance(number, str) and re.fullmatch(r"[+-]?\d+", number) is not None
+                    )
+                    if not editable or not valid_number:
                         values[part_id] = part.get("value") if not editable or required else None
                     if values[part_id] != None:
                         mn = part.get("min", -sys.maxsize - 1)
