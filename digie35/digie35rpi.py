@@ -60,6 +60,7 @@ class RpiMainboard(Mainboard):
         self._uart_lock = Lock()
         self._uart = None
         self._is_rpi5 = False
+        self._machine_model = None
         proc = subprocess.run(['cat', '/sys/firmware/devicetree/base/model'], capture_output=True)
         logging.getLogger().debug("Response: %s" % (proc))
         if proc.stdout != None:
@@ -67,7 +68,8 @@ class RpiMainboard(Mainboard):
         if proc.stderr != None:
             proc.stderr = proc.stderr.decode("utf-8")
         if proc.returncode == 0:
-            self._is_rpi5 = re.match("^Raspberry Pi 5", proc.stdout) != None
+            self._machine_model = proc.stdout.rstrip("\x00\r\n ")
+            self._is_rpi5 = re.match("^Raspberry Pi 5", self._machine_model) != None
             logging.getLogger().debug("RPI5: %s", self._is_rpi5)
 
     def __del__(self):
@@ -79,6 +81,9 @@ class RpiMainboard(Mainboard):
             params = ['raspi-gpio', 'set', '21', 'op', 'dl']
             logging.getLogger().debug("exec: %s" % params)
             subprocess.call(params, shell=False)
+
+    def get_machine_model(self):
+        return self._machine_model
 
     def is_rpi5(self):
         return self._is_rpi5

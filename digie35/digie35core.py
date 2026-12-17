@@ -99,6 +99,10 @@ class Mainboard:
     def __del__(self):
         pass
 
+    def get_machine_model(self):
+        """Return the cached host model, or None when not available."""
+        return None
+
     def assign_extension_board(self, xboard):
         self._xboard = xboard
 

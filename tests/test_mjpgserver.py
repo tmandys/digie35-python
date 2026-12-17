@@ -29,6 +29,63 @@ def handler(path, buffer=None):
 
 
 class MjpgTests(unittest.TestCase):
+    def test_monoscope_does_not_replace_live_source(self):
+        live = mjpg.FrameBuffer()
+        live.write(memoryview(b"\xff\xd8live\xff\xd9"))
+        mono = live.monoscope_buffer = mjpg.FrameBuffer()
+        mono.set_placeholder(b"\xff\xd8clock\xff\xd9")
+        client = handler("/monoscope", live)
+        client._wait_stream_drain = mono.stop
+        client._wait_stream_headroom = lambda duration: None
+        client.do_GET()
+        self.assertIn(b"clock", client.wfile.getvalue())
+        self.assertNotIn(b"live", client.wfile.getvalue())
+        self.assertEqual(live.get_latest_frame(), b"\xff\xd8live\xff\xd9")
+        self.assertFalse(live.stop_flag)
+        self.assertEqual(live.live_consumers, 0)
+        live.stop()
+        self.assertTrue(mono.stop_flag)
+
+
+    def test_late_clients_receive_and_repeat_placeholder(self):
+        buffer = mjpg.FrameBuffer()
+        jpeg = b"\xff\xd8placeholder\xff\xd9"
+        buffer.set_placeholder(jpeg)
+        clients = [handler("/stream", buffer), handler("/stream", buffer)]
+        threads = []
+        counts = [0, 0]
+        ready = [threading.Event(), threading.Event()]
+        class Output:
+            def __init__(self, index): self.index = index
+            def write(self, data):
+                if data == jpeg:
+                    counts[self.index] += 1
+                    if counts[self.index] >= 2: ready[self.index].set()
+        try:
+            for i, client in enumerate(clients):
+                client.wfile = Output(i)
+                thread = threading.Thread(target=client.do_GET, daemon=True)
+                threads.append(thread)
+                thread.start()
+            self.assertTrue(all(event.wait(3) for event in ready))
+            self.assertEqual(buffer.get_latest_frame_info(), (None, None))
+        finally:
+            buffer.stop()
+            for thread in threads: thread.join(2)
+        self.assertTrue(all(not thread.is_alive() for thread in threads))
+
+
+    def test_static_frame_is_followed_by_multipart_boundary(self):
+        buffer = mjpg.FrameBuffer()
+        buffer.set_placeholder(b"\xff\xd8placeholder\xff\xd9")
+        h = handler("/stream", buffer)
+        h._wait_stream_drain = buffer.stop
+        h._wait_stream_headroom = lambda duration: None
+        h.do_GET()
+        self.assertEqual(h.wfile.getvalue(),
+                         b"--FRAME\r\n\xff\xd8placeholder\xff\xd9\r\n--FRAME\r\n")
+
+
     def test_backpressure_skips_old_frames_without_blocking_other_clients(self):
         buffer = mjpg.FrameBuffer()
         buffer.write(memoryview(b"\xff\xd8first"))

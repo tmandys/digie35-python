@@ -1548,6 +1548,18 @@
                     <div class="content">
                     <div class="form-group vertical-spacer">
                         <div class="input-row">
+                            <label for="preview-monoscope-cb" accesskey="M"><u>M</u>onoscope</label>
+                            <div class="switch-container">
+                                <label class="switch">
+                                    <input type="checkbox" id="preview-monoscope-cb" onchange="toggle_monoscope()" />
+                                    <span class="slider round"></span>
+                                </label>
+                            </div>
+                        </div>
+                        <small class="hint">Show the clock and system information instead of the live preview in this browser only.</small>
+                    </div>
+                    <div class="form-group vertical-spacer">
+                        <div class="input-row">
                             <label for="error-message-timeout" accesskey="e"><u>E</u>rror message timeout</label>
                             <input id="error-message-timeout" type="number" min="0" max="3600" step="1" value="10" style="width: 8ch" onchange="update_error_box_visibility()" /> <span>s</span>
                         </div>
@@ -1705,6 +1717,16 @@
                         <button type="button" id="camera-profile-edit" onclick="cameraProfiles.edit()" disabled >Edit</button>
                         <button type="button" id="camera-profile-delete" onclick="cameraProfiles.remove()" disabled >Delete</button>
                     </div><small id="camera-profile-description" class="hint">Profiles define camera settings used while shooting and focusing. They are stored on the Digie35 server.</small>
+                    <div class="form-group vertical-spacer">
+                        <div class="input-row">
+                            <label for="camera-auto-mapping" accesskey="a"><u>A</u>uto mapping</label>
+                            <div class="switch-container"><label class="switch">
+                                <input type="checkbox" id="camera-auto-mapping" disabled onchange="sendCommand2('SET_AUTO_CAMERA_MAPPING', {enabled: this.checked})" />
+                                <span class="slider round"></span>
+                            </label></div>
+                        </div>
+                        <small class="hint">On camera selection, find a matching user mapping first, then a built-in mapping. No match clears the selection. This setting is read from the server and shared by all clients.</small>
+                    </div>
                     <div class="form-group vertical-spacer"><div class="input-row">
                         <label for="camera-mapping-list" accesskey="m"><u>M</u>apping</label>
                         <select id="camera-mapping-list" style="flex:1; min-width:0" onchange="cameraMappings.selectionChanged(); publish_camera_selection()"><option value="">No mapping</option></select>
@@ -1712,7 +1734,7 @@
                         <button type="button" id="camera-mapping-copy" onclick="cameraMappings.copy()" disabled>Copy</button>
                         <button type="button" id="camera-mapping-edit" onclick="cameraMappings.edit()" disabled>Edit</button>
                         <button type="button" id="camera-mapping-delete" onclick="cameraMappings.remove()" disabled>Delete</button>
-                    </div><small class="hint">Camera mappings define proprietary commands such as Half press. Built-in mappings are read-only; user mappings can override them.</small></div>
+                    </div><small class="hint">Camera mappings define proprietary commands such as Half press. Built-in mappings are read-only; user mappings take precedence during automatic selection. The selected mapping and automatic selection setting are stored on the server and shared by all clients.</small></div>
                     <div class="form-group vertical-spacer"><div class="input-row">
                         <label for="notify-camera-mode-cb" accesskey="f">Notify <u>f</u>ocus changes</label>
                         <div class="switch-container"><label class="switch"><input type="checkbox" id="notify-camera-mode-cb" value="1" /><span class="slider round"></span></label></div>
@@ -1776,6 +1798,9 @@
                     <div class="content">
                         <div class="form-group vertical-spacer">
                             <div class="input-row"><label for="camera-mapping-name" accesskey="n"><u>N</u>ame</label><input id="camera-mapping-name" maxlength="100" style="flex:1" placeholder="Enter mapping name..." /></div>
+                            <div class="input-row"><label for="camera-mapping-regex">Model regex</label><input id="camera-mapping-regex" maxlength="512" style="flex:1" placeholder="e.g. (?i)^ExampleCam.*" /></div>
+                            <small id="camera-mapping-model-hint" class="hint"></small>
+                            <small class="hint">Python regular expression matched against the camera model, without its USB address. Leave empty for manual selection only. Within user or built-in mappings, the longest matched text wins; ties use mapping ID order.</small>
                         </div>
                         <div class="form-group vertical-spacer">
                             <div class="input-row"><label accesskey="a"for="camera-mapping-action"><u>A</u>ction</label><select id="camera-mapping-action" style="flex:1" onchange="cameraMappings.selectAction(this.value)"></select><button type="button" data-mapping-edit onclick="cameraMappings.removeAction()">Remove</button></div>
@@ -2487,6 +2512,8 @@
 
     function receive_camera_selection(state) {
         window.shared_camera_selection = state;
+        document.getElementById("camera-auto-mapping").checked = !!state.auto_mapping;
+        document.getElementById("camera-auto-mapping").disabled = false;
         localStorage.setItem("control.camera.profile", state.profile_id || "");
         localStorage.setItem("camera.mapping", state.mapping_id || "");
         localStorage.setItem("control.camera.profile.mode", state.mode || "mf");
@@ -2500,7 +2527,7 @@
 
     function publish_camera_selection() {
         if (!window.camera_profile_catalog_ready || !window.camera_mapping_catalog_ready) return;
-        const state = {profile_id: document.getElementById("camera-profile-list").value,
+        const state = {...window.shared_camera_selection, profile_id: document.getElementById("camera-profile-list").value,
             mapping_id: document.getElementById("camera-mapping-list").value, mode: cameraProfiles.selectedMode()};
         window.shared_camera_selection = state;
         sendCommand2("SET_CAMERA_SELECTION", state);
@@ -2508,12 +2535,18 @@
 
     function camera_selection_catalog_ready(kind) {
         window[kind] = true;
-        if (!window.follow_server_preview && !window.shared_camera_selection
-            && window.camera_profile_catalog_ready && window.camera_mapping_catalog_ready) publish_camera_selection();
+        // Catalog loading must never publish an empty or locally cached selection.
+        if (window.camera_profile_catalog_ready && window.camera_mapping_catalog_ready
+                && window.pending_camera_profile_apply) {
+            const cameraId = window.pending_camera_profile_apply;
+            window.pending_camera_profile_apply = null;
+            if (cameraId === document.getElementById("camera-list").value)
+                cameraProfiles.applySelectedMode(cameraId);
+        }
     }
 
     function get_stream_url(usbpreview, path) {
-        const port = usbpreview ? "8408" : "8410";   /* 8410 is proxy to 8409 with CORS*/
+        const port = window.preview_port ?? 8408;
         return `http://${window._hostname}:${port}/${path}`;
 
     }
@@ -2521,6 +2554,29 @@
     function _listener_show_lightbox(event) {
         show_lightbox(this.getAttribute("data-image-name"));
         event.preventDefault();
+    }
+
+    function monoscope_enabled() {
+        return !document.getElementById("server-info").value
+            || !!document.getElementById("preview-monoscope-cb")?.checked;
+    }
+
+    function set_preview_stream(url, releaseLiveStream) {
+        const image = document.getElementById("stream");
+        clearTimeout(window.preview_switch_timer);
+        if (releaseLiveStream) {
+            // Only release the old request after disconnect or without a
+            // selected camera while showing the monoscope.
+            image.src = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E";
+            window.preview_switch_timer = setTimeout(() => { image.src = url; }, 0);
+        } else {
+            image.src = url;
+        }
+    }
+
+    function toggle_monoscope() {
+        localStorage.setItem("preview.monoscope", document.getElementById("preview-monoscope-cb").checked ? "true" : "false");
+        adjust();
     }
 
     function adjust() {
@@ -2542,12 +2598,18 @@
             elem.textContent = "";
         }
         const usbpreview = connected && abilities && usb_preview_checkbox.checked && window.current_camera.capture_preview;
-        if (usbpreview != window.current_usbpreview) {
-            document.getElementById("stream").src = get_stream_url(usbpreview, "stream");
-            document.getElementById("preview-source").innerHTML = usbpreview ? "USB" : "HDMI";
+        const monoscope = monoscope_enabled();
+        document.getElementById("stream-analyze-cb").disabled = monoscope;
+        const releaseLiveStream = !connected || (monoscope && camera_list.selectedIndex <= 0);
+        if (usbpreview != window.current_usbpreview || monoscope !== window.current_monoscope
+            || releaseLiveStream !== window.preview_release_live) {
+            set_preview_stream(get_stream_url(usbpreview, monoscope ? "monoscope" : "stream"), releaseLiveStream);
+            window.preview_release_live = releaseLiveStream;
+            document.getElementById("preview-source").textContent = monoscope ? "Monoscope" : (usbpreview ? "USB" : "HDMI");
             if (connected) {
             }
             window.current_usbpreview = usbpreview;
+            window.current_monoscope = monoscope;
             // Invalidate measurements from the previous source, keeping the panel open.
             adjust_preview_mode();
     }
@@ -2805,25 +2867,17 @@
     }
 
     function adjust_camera_list(camera_id) {
-        // camera_id contains usbid which is increasing, so do some heuristic
-        if (typeof camera_id == "undefined" || camera_id == null) {
-            return;
-        }
-        const elem = document.getElementById("camera-list");
-        if (elem.selectedIndex == 0) {
-            const id_name = camera_id.split('|');
-            if (id_name.length > 1) {
-				var i = 1
-                for (const opt of elem.options) {
-                    if (opt.value.split("|")[1] == id_name[1]) {
-                        elem.selectedIndex = i;
-						i += 1;
-                        break;
-                    }
-                }
-            }
-        }
+        if (!camera_id) return;
+        const select = document.getElementById("camera-list");
+        const options = Array.from(select.options);
+        const exact = options.find(option => option.value === camera_id);
+        if (exact) { select.value = exact.value; return; }
+        // USB addresses can change; only recover a unique model in the fresh list.
+        const model = camera_id.split("|")[1];
+        const matches = model ? options.filter(option => option.value.split("|")[1] === model) : [];
+        select.value = matches.length === 1 ? matches[0].value : "";
     }
+
 
     function set_volume() {
         const volume = document.getElementById("volume-list").value;
@@ -3155,6 +3209,7 @@
             window.control_socket = new WebSocket('ws://'+window._hostname+':8400');
             window.control_socket.onopen = function(e) {
                 window.shared_camera_selection = null;
+                window.pending_camera_profile_apply = null;
                 window.camera_profile_catalog_ready = false;
                 window.camera_mapping_catalog_ready = false;
                 console.info("[open] Connection established");
@@ -3176,6 +3231,10 @@
                         return;
                     }
                     if (typeof data.payload != "undefined") {
+                        if (data.payload.preview_port !== undefined && window.preview_port !== data.payload.preview_port) {
+                            window.preview_port = data.payload.preview_port;
+                            window.current_usbpreview = undefined; // Reconnect on the advertised port.
+                        }
                         if (Array.isArray(data.payload.metering)) {
                             cameraProfiles.receiveMetering(data.payload.metering);
                         }
@@ -3304,7 +3363,7 @@
                             }
 
                             adjust_backlight(true, false);
-                        } else if (data.cmd === "CAMERA_SELECTION" || data.cmd === "SET_CAMERA_SELECTION") {
+                        } else if (data.cmd === "CAMERA_SELECTION" || data.cmd === "SET_CAMERA_SELECTION" || data.cmd === "GET_CAMERA_SELECTION" || data.cmd === "SET_AUTO_CAMERA_MAPPING") {
                             receive_camera_selection(data.payload);
                         } else if (data.cmd == "CAMERA") {
                             document.getElementById("usb-preview-cb").checked = data.payload.usbpreview;
@@ -3358,6 +3417,12 @@
                                     }
                                 })
                                 adjust_camera_list(current_camera_id);
+                                if (window.current_camera?.id !== elem.value) {
+                                    window.current_camera = undefined;
+                                    cameraProfiles.cameraConfig = null;
+                                    document.getElementById("camera-abilities").value = "";
+                                    cameraProfiles.renderMetering();
+                                }
                                 if (!window.follow_server_preview && elem.selectedIndex > 0) {
                                     cameraMappings.openCamera();
                                 }
@@ -3390,6 +3455,7 @@
                             } else if (data.cmd == "LIST_CAMERA_MAPPINGS" || data.cmd == "SAVE_CAMERA_MAPPING" || data.cmd == "DELETE_CAMERA_MAPPING") {
                                 cameraMappings.receive(data.payload);
                             } else if (data.cmd == "SET_CAMERA") {
+                                if (!data.payload || data.payload.id !== document.getElementById("camera-list").value) return;
                                 document.getElementById("camera-list").value = data.payload.id;
                                 window.current_camera = data.payload;
                                 if (data.payload.camera_config) cameraProfiles.receiveCameraConfig(data.payload.camera_config);
@@ -3477,9 +3543,11 @@
                                 window.steps_per_mm = data.payload.steps_per_mm;
                                 window.capabilities = data.payload.capabilities;
                                 window.current_adapter = data.payload.adapter_class["AOT"] ?? "";
-                                if (data.cmd === "HELLO") window.follow_server_preview = data.payload.client_count > 1;
+                                if (data.cmd === "HELLO") {
+                                    window.follow_server_preview = data.payload.client_count > 1;
+                                    receive_camera_selection(data.payload.camera_selection || {profile_id:"", mapping_id:"", mode:"mf", auto_mapping:true});
+                                }
                                 if (window.follow_server_preview && data.cmd === "HELLO") {
-                                    receive_camera_selection(data.payload.camera_selection || {profile_id:"", mapping_id:"", mode:"mf"});
                                     window.save_usb_preview = data.payload.usbpreview;
                                     document.getElementById("usb-preview-cb").checked = data.payload.usbpreview;
                                     const selected = data.payload.selected_camera;
@@ -3511,7 +3579,7 @@
                                 if (is_lan_control && have_external_dependencies(["QRCode"], "QR-code display")) {
                                     const qrcode = new QRCode(elem, {"text": url, "height": 100, "width": 100, });
                                 }
-                                if (!window.follow_server_preview) sendCommand("LIST_CAMERAS");
+                                sendCommand("LIST_CAMERAS");
                                 // The selected profile lives in localStorage, but its
                                 // parameters arrive from the server.  Load it during
                                 // startup as well as when the settings dialog opens,
@@ -4819,6 +4887,7 @@
     }
 
     async function refresh_snapshot() {
+        if (monoscope_enabled()) return;
         if (!window.snapshot_canvas_ctx || !document.getElementById("stream-analyze-cb").checked || window.snapshot_request) {
             return;
         }
@@ -4925,6 +4994,7 @@
 
     function adjust_preview_mode() {
         stop_snapshot_requests();
+        if (monoscope_enabled()) document.getElementById("stream-analyze-cb").checked = false;
         const enabled = document.getElementById("stream-analyze-cb").checked;
         document.getElementById("analyze-panel").open = enabled;
         const canvas = document.getElementById("snapshot");
@@ -4947,6 +5017,7 @@
         }
         adjust_media_viewer();
         window.autoFocus?.update();
+        window.whiteBalance?.update();
     }
 
     function have_external_dependencies(names, feature) {
@@ -4966,7 +5037,7 @@
             actionLabels: {}, entryActions: {}, lastActions: {},
             refresh() { sendCommand("LIST_CAMERA_MAPPINGS"); },
             openCamera() {
-                const mappingId = this.selected()?.id || localStorage.getItem("camera.mapping") || "";
+                const mappingId = window.shared_camera_selection?.mapping_id || "";
                 sendCommand("SET_CAMERA", ["camera-list"], {include_config: true, mapping_id: mappingId});
             },
             receive(data) {
@@ -4975,7 +5046,7 @@
                 if (data.profile_entry_actions) this.entryActions = data.profile_entry_actions;
                 if (this.draft) this.renderActionOptions();
                 const select = document.getElementById("camera-mapping-list");
-                const wanted = window.shared_camera_selection?.mapping_id ?? (select.value || localStorage.getItem("camera.mapping") || "");
+                const wanted = window.shared_camera_selection?.mapping_id ?? "";
                 select.replaceChildren(new Option("No mapping", ""));
                 [["Built-in mappings", this.builtins], ["User mappings", this.mappings]].forEach(([label, mappings]) => {
                     if (!mappings.length) return;
@@ -5031,6 +5102,9 @@
                 this.action = previous && Object.hasOwn(this.draft.actions, previous)
                     ? previous : Object.keys(this.draft.actions)[0] || "meter_exposure";
                 document.getElementById("camera-mapping-name").value = this.draft.name || "";
+                document.getElementById("camera-mapping-regex").value = this.draft.model_regex || "";
+                document.getElementById("camera-mapping-regex").readOnly = readOnly;
+                document.getElementById("camera-mapping-model-hint").textContent = "Current model: " + (window.current_camera?.model || "No camera selected");
                 this.renderActionOptions();
                 this.renderSteps();
                 show_modal("camera-mapping-editor-modal");
@@ -5319,7 +5393,7 @@
             add() { this.draft = {schema_version: 1, name: "", actions: {}}; this.open(); },
             copy() { const selected = this.selected(); if (!selected) return; this.draft = structuredClone(selected); delete this.draft.id; delete this.draft.mapping_version; this.draft.schema_version = 1; this.draft.name = ""; this.open(); },
             edit() { const selected = this.selected(); if (!selected) return; this.draft = structuredClone(selected); this.open(!this.mappings.includes(selected)); },
-            save() { if (this.readOnly || !this.draft) return; this.draft.name = document.getElementById("camera-mapping-name").value.trim(); if (!this.draft.name) return;
+            save() { if (this.readOnly || !this.draft) return; this.draft.model_regex = document.getElementById("camera-mapping-regex").value.trim(); this.draft.name = document.getElementById("camera-mapping-name").value.trim(); if (!this.draft.name) return;
                 if (Object.values(this.draft.actions).some(value => (value.steps || []).some(step => step.comment !== undefined && !String(step.comment).trim()))) {
                     document.getElementById("camera-mapping-editor-status").textContent = "Comments cannot be empty.";
                     return;
@@ -5411,6 +5485,11 @@
         });
 
         const _listener_modal_open = function(event) {
+            if (this.getAttribute("data-modal_id") === "camera-profile-modal") {
+                document.getElementById("camera-auto-mapping").disabled = true;
+                sendCommand("GET_CAMERA_SELECTION");
+                cameraMappings.refresh();
+            }
             show_modal(this.getAttribute("data-modal_id"));
             consume_event_propagation(event);
         };
@@ -5683,7 +5762,9 @@
                 if (control) control.checked = true;
             },
             profileId() {
-                return document.getElementById("camera-profile-list").value || localStorage.getItem("control.camera.profile") || "";
+                const visibleId = document.getElementById("camera-profile-list").value || "";
+                return window.camera_profile_catalog_ready
+                    && visibleId === window.shared_camera_selection?.profile_id ? visibleId : "";
             },
             showProfileWarning(message) {
                 const warning = document.createElement("span");
@@ -5694,6 +5775,10 @@
                 document.getElementById("camera-profile-apply-status").replaceChildren(warning);
             },
             applySelectedMode(cameraId = document.getElementById("camera-list").value) {
+                if (!window.camera_profile_catalog_ready || !window.camera_mapping_catalog_ready) {
+                    window.pending_camera_profile_apply = cameraId;
+                    return;
+                }
                 const mode = this.selectedMode();
                 adjust();
                 localStorage.setItem("control.camera.profile.mode", mode);
@@ -5710,7 +5795,7 @@
                 if (document.getElementById("notify-camera-mode-cb").checked) {
                     screen_notification(mode.toUpperCase());
                 }
-                sendCommand("APPLY_CAMERA_PROFILE", [], {id, camera_id: cameraId, mode, mapping_id: cameraMappings.selected()?.id || ""});
+                sendCommand("APPLY_CAMERA_PROFILE", [], {id, camera_id: cameraId, mode, mapping_id: window.shared_camera_selection?.mapping_id || ""});
             },
             receiveApply(report) {
                 const status = document.getElementById("camera-profile-apply-status");
@@ -6406,6 +6491,7 @@
             "camera.notify.mode": "notify-camera-mode-cb",
             "preview.rotate": "stream-rotate",
             "preview.metering": "metering-cb",
+            "preview.monoscope": "preview-monoscope-cb",
             "preview.invert": "stream-invert-cb",
             "preview.flip": "stream-flip-cb",
             "preview.crop.x": "stream-crop-x-rng",
@@ -6453,7 +6539,6 @@
 			"control.backlight.temperature": "backlight-temperature-num",
             "control.focus_warning_interval": "focus-warning-list",
             "control.external_trigger": "external-trigger-cb",
-            "control.camera.profile": "camera-profile-list",
             "capture.multi": "capture-multi",
             "capture.shoot.mode": "shoot-mode-list",
             "capture.preview.latency": "preview-latency-rng",

@@ -3,6 +3,7 @@ const whiteBalance = window.whiteBalance = {
     running: false, run: null,
     profileId() {return document.getElementById("backlight-profile-list").value || localStorage.getItem("control.backlight.profile") || "";},
     unavailable() {
+        if (window.monoscope_enabled?.()) return "Disable the monoscope before WB.";
         if (!window.control_socket || window.control_socket.readyState !== 1) return "Connect to the server before WB.";
         if (backlightProfiles.running) return "Wait for light calibration to finish.";
         if (!document.getElementById("stream-analyze-cb").checked) return "Enable Analyze before WB.";

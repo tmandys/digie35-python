@@ -59,6 +59,7 @@ import subprocess
 import stat
 import errno
 import digie35.mjpgserver as mjpgserver
+from digie35.hdmi_preview import HdmiPreview
 from digie35.storage import LocalStorage, default_storage_directory
 from digie35.file_templates import FileTemplates
 from digie35.color_profiles import ColorProfiles, BacklightCalibration
@@ -128,6 +129,8 @@ class CameraWrapper:
             self._fifopath = None
         self._preview_delay = float(kwargs["preview_delay"])/1000
         self._frame_buffer = frame_buffer
+        self._hdmi_preview = None
+        self._preview_port = kwargs.get("previewPort", 8408)
         self._snapshot_list = snapshot_list
         self._template_id = ""
 
@@ -226,17 +229,23 @@ class CameraWrapper:
             logging.getLogger().debug("camera_list[%s]: %s/%s" % (idx, camera_list.get_name(idx), camera_list.get_value(idx)))
         if len(camera_list) < 1:
             raise CameraControlError('No camera detected')
+        port_path = camera_id.split("|", 1)[0]
+        model = next((camera_list.get_name(i) for i in range(camera_list.count())
+                      if camera_list.get_value(i) == port_path), None)
+        if model is None:
+            raise CameraControlError("Selected camera is not connected: %s" % camera_id)
         camera = gp.Camera()
         logging.getLogger().debug(f"choose camera: %s" % camera_id)
-        idx = port_info_list.lookup_path(camera_id.split("|")[0])
+        idx = port_info_list.lookup_path(port_path)
         logging.getLogger().debug("camera.set_port_info([%s])" % idx)
         camera.set_port_info(port_info_list[idx])
-        idx = abilities_list.lookup_model(camera_list[0][0])
+        idx = abilities_list.lookup_model(model)
         logging.getLogger().debug("camera.set_abilities([%s])" % idx)
         logging.getLogger().debug("camera.set_abilities(): %s" % self._dump(abilities_list[idx]))
         camera.set_abilities(abilities_list[idx])
         self._camera = camera
         self._camera_abilities = abilities_list[idx]
+        self._camera_model = model
 
     def _reinit_camera(self):
         logging.getLogger().debug("Reinitializing: %s" % (self._camera_id))
@@ -591,15 +600,30 @@ class CameraWrapper:
             return raw["id"], value, mapping
         return raw["id"], camera_value(mapping, value, raw), mapping
 
+    def _profile_parameter_supported(self, parameter):
+        """Check availability before issuing any individual camera request."""
+        if parameter.get("kind") == "logical":
+            definitions = self._match_default_camera_profile()["parameters"]
+            definition = next((item for item in definitions if item["id"] == parameter.get("id")), {})
+            raw = definition.get("camera_parameter")
+            return bool(raw and not raw.get("error"))
+        name = parameter.get("id", "").rsplit("/", 1)[-1]
+        return any(item.get("id", "").rsplit("/", 1)[-1] == name
+                   and item.get("occurrence", 0) == parameter.get("occurrence", 0)
+                   for item in self._camera_config_catalog)
+
     def _check_camera_profile_open(self, profile, mode):
         report = {"profile_id": profile.get("id"), "profile_name": profile.get("name", ""),
                   "mode": mode, "checked": [], "mismatches": [], "errors": []}
         if mode == "off":
             # Disconnect restores settings; inherited checks must not verify them.
             return dict(report, ok=True, blocking=[])
+        self._read_camera_config_catalog()
         for parameter in profile.get("parameters", {}).values():
             setting = self._profile_mode_setting(parameter, mode)
             if not setting or not setting.get("check"):
+                continue
+            if not self._profile_parameter_supported(parameter):
                 continue
             item = {"id": parameter.get("id"),
                     "occurrence": parameter.get("occurrence", 0),
@@ -666,9 +690,12 @@ class CameraWrapper:
     def _apply_camera_profile_open(self, profile, mode):
         report = {"profile_id": profile.get("id"), "profile_name": profile.get("name", ""),
                   "mode": mode, "set": [], "unchanged": [], "errors": []}
+        self._read_camera_config_catalog()
         for parameter in profile.get("parameters", {}).values():
             setting = self._profile_mode_setting(parameter, mode)
             if not setting or not setting.get("set"):
+                continue
+            if not self._profile_parameter_supported(parameter):
                 continue
             item = {"id": parameter.get("id"), "label": parameter.get("label") or parameter.get("id"),
                     "value": self._camera_config_value(setting.get("value"))}
@@ -1070,7 +1097,7 @@ class CameraWrapper:
         result = []
         for n, (name, value) in enumerate(cameras):
             item = {"name": name, "id": "|".join([value, name])}
-            if value == self._camera_id:
+            if item["id"] == self._camera_id:
                 item["current"] = True
                 item["battery"]= self._camera_battery
             result.append(item)
@@ -1087,8 +1114,13 @@ class CameraWrapper:
         return {"camera_list": result}
 
     def set_camera(self, camera_id, include_config=False, mapping=None):
-        # TODO: unselect/stop preview, ...
+        if camera_id != self._camera_id:
+            if self._capture_in_progress:
+                raise CameraControlError("Cannot switch cameras during capture or a camera action")
+            if self._camera_preview:
+                self.stop_preview(self._camera_id)
         if camera_id == "":
+            self._selected_camera_state = None
             return
         self._open_camera(camera_id)
         try:
@@ -1538,21 +1570,9 @@ class CameraWrapper:
         }
 
     def _get_snapshot(self, snapshot_url):
-        logging.getLogger().debug("External snapshot: camera preview: %s, framebuffer: %s, url: %s" % (self._camera_preview, self._frame_buffer != None, snapshot_url))
-        if not self._camera_preview and self._frame_buffer != None:
-            # take snapshot from external url, i.e. from USB stick video grabber
-            if snapshot_url:
-                logging.getLogger().debug("Snapshot from: %s" % (snapshot_url))
-                try:
-                    response = requests.get(snapshot_url, timeout=1.5)
-                    if response.status_code == 200:
-                        # logging.getLogger().debug("Write frame buffer: %s" % len(response.content))
-                        self._frame_buffer.write(memoryview(response.content))
-                    else:
-                        logging.getLogger().error(f"HTTP error: {response.status_code}")
-
-                except Exception as e:
-                    logging.getLogger().error(e, exc_info=True)
+        # Wake an idle HDMI source for capture/analyze, bounded by the snapshot timeout.
+        if self._frame_buffer is not None and self._frame_buffer.hdmi_enabled:
+            self._frame_buffer.snapshot()
 
 
     def _broadcast_capture_status_from_event(self):
@@ -1657,6 +1677,8 @@ class CameraWrapper:
                 except Exception as e:
                     logging.getLogger().error(e, exc_info=True)
                 self._camera_preview = False
+                if self._hdmi_preview is not None:
+                    self._hdmi_preview.start()
                 self._broadcast_camera_status()
                 logging.getLogger().debug(f"Preview thread terminated")
         except Exception as e:
@@ -1687,6 +1709,8 @@ class CameraWrapper:
                 try:
                     self._open_camera(camera_id)
                     try:
+                        if self._hdmi_preview is not None:
+                            self._hdmi_preview.select_usb()
                         self._switch_to_preview_mode()
                         self._stop_preview_flag = False
                         self._preview_thread = Thread(target=self._do_preview, kwargs={"fifo": fifo})
@@ -1699,6 +1723,8 @@ class CameraWrapper:
                 finally:
                    self._release_capture_lock()
             except:
+                if self._hdmi_preview is not None:
+                    self._hdmi_preview.start()
                 if fifo != None:
                     os.close(fifo)
                 raise
@@ -2342,6 +2368,20 @@ VERSION_INFO = {
     "python-libphoto2": gp.__version__,
 }
 
+def get_lan_ip():
+    """Use the same address for the browser QR code and preview placeholder."""
+    try:
+        ifaces = netifaces.interfaces()
+        for iface in ("eth0", "wlan0"):
+            if iface in ifaces:
+                addresses = netifaces.ifaddresses(iface).get(netifaces.AF_INET, [])
+                if addresses:
+                    return addresses[0]["addr"]
+    except (OSError, ValueError):
+        pass
+    return None
+
+
 def check_motorized_command(**kwargs):
     digitizer.check_capability("motorized")
     if issubclass(type(digitizer.get_adapter()), digie35core.StepperMotorAdapter):
@@ -2361,7 +2401,7 @@ def safe_call(func, **kwargs):
 
 global ws_control_clients
 ws_control_clients = set()
-camera_selection = {"profile_id": "", "mapping_id": "", "mode": "mf"}
+camera_selection = {"profile_id": "", "mapping_id": "", "mode": "mf", "auto_mapping": True}
 
 async def ws_control_handler(websocket, path):
     global VERSION_INFO
@@ -2547,15 +2587,37 @@ async def ws_control_handler(websocket, path):
                         case "LIST_CAMERAS":
                             reply = camera.list_cameras()
                         case "SET_CAMERA":
-                            mapping_id = params.pop("mapping_id", None)
+                            params.pop("mapping_id", None)  # Server owns selection, not browser storage.
+                            mapping_id = camera_selection["mapping_id"]
+                            if camera_selection["auto_mapping"]:
+                                model = (params.get("camera_id") or "").partition("|")[2]
+                                mapping_id = camera_mappings.select_for_model(model) if model else ""
                             mapping = camera_mappings.get(mapping_id) if mapping_id else None
                             reply = safe_call(camera.set_camera, mapping=mapping, **params)
+                            camera_selection["mapping_id"] = mapping_id
+                            camera_mappings.save_selection(camera_selection)
+                            for client in ws_control_clients.copy():
+                                await send(client, {"cmd": "CAMERA_SELECTION", "payload": dict(camera_selection)})
                         case "GET_CAMERA_CONFIG":
                             reply = camera.get_camera_config()
                         case "REFRESH_CAMERA_CONFIG":
                             reply = camera.refresh_camera_config(params.get("camera_id"))
                         case "READ_METERING":
                             reply = camera.read_metering(params.get("camera_id"))
+                        case "GET_CAMERA_SELECTION":
+                            reply = dict(camera_selection)
+                        case "SET_AUTO_CAMERA_MAPPING":
+                            enabled = params.get("enabled")
+                            if not isinstance(enabled, bool):
+                                raise ValueError("Automatic selection must be a boolean")
+                            camera_selection["auto_mapping"] = enabled
+                            if enabled:
+                                model = (camera._camera_id or "").partition("|")[2]
+                                camera_selection["mapping_id"] = camera_mappings.select_for_model(model) if model else ""
+                            camera_mappings.save_selection(camera_selection)
+                            reply = dict(camera_selection)
+                            for client in ws_control_clients.copy():
+                                await send(client, {"cmd": "CAMERA_SELECTION", "payload": reply})
                         case "SET_CAMERA_SELECTION":
                             selected_profile = params.get("profile_id", "")
                             selected_mapping = params.get("mapping_id", "")
@@ -2567,6 +2629,7 @@ async def ws_control_handler(websocket, path):
                             if selected_mapping:
                                 camera_mappings.get(selected_mapping)
                             camera_selection.update(profile_id=selected_profile, mapping_id=selected_mapping, mode=mode)
+                            camera_mappings.save_selection(camera_selection)
                             reply = dict(camera_selection)
                             for client in ws_control_clients.copy():
                                 if client is not websocket:
@@ -2596,11 +2659,13 @@ async def ws_control_handler(websocket, path):
                             if profile is None:
                                 profile = camera_profiles.get(params.get("id"))
                             mode = params.get("mode")
-                            mapping = camera_mappings.get(params["mapping_id"]) if params.get("mapping_id") else None
+                            mapping_id = camera_selection["mapping_id"]
+                            mapping = camera_mappings.get(mapping_id) if mapping_id else None
                             reply = camera.enter_camera_profile(
                                 profile, params.get("camera_id"), mode, mapping=mapping)
                             if mode in ("mf", "af", "focus") and not reply.get("errors") and not reply.get("check", {}).get("errors") and not reply.get("check", {}).get("mismatches"):
-                                camera_selection.update(profile_id=params.get("id", ""), mapping_id=params.get("mapping_id", ""), mode=mode)
+                                camera_selection.update(profile_id=params.get("id", ""), mode=mode)
+                                camera_mappings.save_selection(camera_selection)
                                 for client in ws_control_clients.copy():
                                     await send(client, {"cmd": "CAMERA_SELECTION", "payload": dict(camera_selection)})
                         case "RUN_CAMERA_ACTION":
@@ -2679,6 +2744,7 @@ async def ws_control_handler(websocket, path):
                             digitizer.check_connected_adapter()
                             reply = VERSION_INFO.copy()
                             reply["mainboard_class"] = digitizer._mainboard.__class__.__name__
+                            reply["machine_model"] = digitizer._mainboard.get_machine_model()
                             reply["xboard_class"] = digitizer.__class__.__name__
                             if digitizer_info != None and "serial_number" in digitizer_info:
                                 reply["serial_number"] = digitizer_info["serial_number"]
@@ -2690,16 +2756,12 @@ async def ws_control_handler(websocket, path):
                             if reply["capabilities"]["motorized"]:
                                 reply["steps_per_mm"] = digitizer.get_adapter().get_steps_per_mm()
                             reply |= camera.list_volumes()
-                            ifaces = netifaces.interfaces()
-
-                            for iface in ["eth0", "wlan0", ]:
-                                if iface in ifaces:
-                                    ifc = netifaces.ifaddresses(iface)
-                                    if netifaces.AF_INET in ifc:
-                                        reply["lan_ip"] = ifc[netifaces.AF_INET][0]["addr"]
-                                        break
+                            lan_ip = get_lan_ip()
+                            if lan_ip:
+                                reply["lan_ip"] = lan_ip
                             reply["verbosity"] = logger_helper.getLevel()
                             if cmd == "HELLO":
+                                reply["preview_port"] = camera._preview_port
                                 reply["client_count"] = len(ws_control_clients)
                                 reply["camera_selection"] = dict(camera_selection)
                                 reply["usbpreview"] = camera._camera_preview
@@ -3004,6 +3066,9 @@ class LoggerHelper:
         result = self._level != level
         if result:
             logging.getLogger().setLevel(self.verbose2level[level])
+            # Pillow codec internals belong to the deepest diagnostic verbosity.
+            logging.getLogger("PIL").setLevel(
+                logging.DEBUG if self.verbose2level[level] <= logging.DEBUG - 2 else logging.INFO)
             self._level = level
             logging.getLogger().debug("Verbosity: %s(%s)" % (self._level, logging.getLogger().getEffectiveLevel()))
         return result
@@ -3070,6 +3135,7 @@ def main():
     argParser.add_argument("-w", "--addr", dest="wsAddr", metavar="ADDR", default="0.0.0.0", help=f"Websocket listener bind address ('0.0.0.0' = all addresses), default: %(default)s")
     argParser.add_argument("-p", "--port", dest="wsControlPort", metavar="PORT", type=int, default=8400, help=f"Websocket control listener port, default: %(default)s")
     argParser.add_argument("-u", "--preview-port", dest="previewPort", metavar="PORT", type=int, default=8408, help=f"HTTP server port for life-stream and image preview, default: %(default)s")
+    argParser.add_argument("--ustreamer-port", type=int, default=8409, metavar="PORT", help="Local uStreamer port for HDMI preview; 0 disables HDMI input (default: %(default)s)")
     argParser.add_argument("-f", "--pipe", dest="fifopath", metavar="FIFOPATH", default=None, help="FIFO where preview pictures are written, FIFO must exist (mkfifo FIFOPATH) and reader must be running")
     argParser.add_argument("-e", "--preview-delay", dest="preview_delay", metavar="msec", type=int, default=100, help=f"Delay in ms when capturing preview from camera, default: %(default)s")
     argParser.add_argument("-l", "--logfile", dest="logFile", metavar="FILEPATH", help="Logging file, default: stderr")
@@ -3084,6 +3150,8 @@ def main():
     argParser.add_argument("--version", action="version", version=f"%s" % VERSION_INFO)
 
     args = argParser.parse_args()
+    if not 0 <= args.ustreamer_port <= 65535:
+        argParser.error("--ustreamer-port must be between 0 and 65535")
     LOGGING_FORMAT = "%(asctime)s: %(name)s: %(threadName)s: %(levelname)s: %(message)s"
     if args.logFile:
         logging.basicConfig(filename=args.logFile, format=LOGGING_FORMAT)
@@ -3137,6 +3205,13 @@ def main():
     camera_profiles = CameraProfiles(local_storage)
     global camera_mappings
     camera_mappings = CameraMappings(local_storage)
+    camera_selection.update(camera_mappings.load_selection())
+    if camera_selection["profile_id"]:
+        try:
+            camera_profiles.get(camera_selection["profile_id"])
+        except ValueError:
+            camera_selection["profile_id"] = ""
+
 
     board = args.board.upper()
     extra_io_map = {}
@@ -3153,6 +3228,7 @@ def main():
         module2 = importlib.import_module("digie35.digie35rpigpio")
         mainboard = module2.RpiGpioMainboard(board != "NIKI")
         is_rpi5 = mainboard.is_rpi5()
+
 
     module = importlib.import_module("digie35.digie35board")
     if board == "ALPHA":
@@ -3204,6 +3280,13 @@ def main():
         else:
             digitizer_info = None
 
+        if frame_buffer is not None:
+            camera._hdmi_preview = HdmiPreview(
+                frame_buffer, args.ustreamer_port, version=__version__, ip_provider=get_lan_ip,
+                machine_model=mainboard.get_machine_model() or mainboard.__class__.__name__,
+                hardware_info=digitizer_info)
+            camera._hdmi_preview.start()
+
         async def ws_run():
             if args.wsLoggerPort > 0:
                 logging.getLogger().addHandler(WebsocketLoggerHandler(asyncio.get_running_loop()))
@@ -3225,6 +3308,8 @@ def main():
 
         if frame_buffer != None:
             frame_buffer.stop()
+            if camera._hdmi_preview is not None:
+                camera._hdmi_preview.stop()
             httpd.shutdown()
         # print_object_references("camera", camera)
         del camera

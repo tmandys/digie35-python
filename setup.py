@@ -11,7 +11,7 @@ with open('LICENSE') as f:
 url = "https://repos.digie35.com/python"
 setup(
     name='digie35_ctrl',
-    version='0.9.2',
+    version='0.9.3',
     python_requires='>=3.10',
     description='Digie35 Control package',
     long_description=readme,
@@ -72,6 +72,7 @@ setup(
         "rpi_hardware_pwm",
         "websockets<14",
         "requests",
+        "Pillow",
         "packaging>=20.9",
         "gphoto2",
         "gpiozero",

@@ -28,9 +28,39 @@ class FrameBuffer(object):
         self.frame = None
         self.latest_frame = None
         self.latest_timestamp = None
+        self.placeholder_renderer = None
+        self.placeholder_second = None
         self.buffer = io.BytesIO()
         self.condition = Condition()
         self.stop_flag = False
+        self.monoscope_buffer = None
+        self.live_consumers = 0
+        self.hdmi_enabled = False
+
+    def acquire_live(self):
+        with self.condition:
+            self.live_consumers += 1
+            self.condition.notify_all()
+
+    def release_live(self):
+        with self.condition:
+            self.live_consumers -= 1
+            self.condition.notify_all()
+
+    def snapshot(self, timeout=5):
+        with self.condition:
+            if not self.hdmi_enabled:
+                return self.latest_frame, self.latest_timestamp
+            after = datetime.datetime.now(datetime.timezone.utc)
+            self.acquire_live()
+            try:
+                ready = self.condition.wait_for(lambda: self.stop_flag or not self.hdmi_enabled or
+                    (self.latest_timestamp is not None and self.latest_timestamp >= after), timeout)
+                if ready and not self.stop_flag and self.latest_timestamp is not None and self.latest_timestamp >= after:
+                    return self.latest_frame, self.latest_timestamp
+                return None, None
+            finally:
+                self.release_live()
 
     ## buff is momoryview object
     def write(self, buf):
@@ -46,8 +76,28 @@ class FrameBuffer(object):
                 # save the frame
                 self.frame = self.buffer.getvalue()
                 self.latest_frame = self.frame
+                self.placeholder_renderer = None
                 self.latest_timestamp = datetime.datetime.now(datetime.timezone.utc)
                 # notify all other threads
+                self.condition.notify_all()
+
+    def set_placeholder(self, frame, renderer=None):
+        # Visible in /stream, but never available for measurement or capture.
+        with self.condition:
+            self.frame = frame
+            self.placeholder_renderer = renderer
+            self.placeholder_second = None
+            self.latest_frame = None
+            self.latest_timestamp = None
+            self.condition.notify_all()
+
+    def refresh_placeholder(self):
+        # One render per second shared by all clients; no work for live frames.
+        with self.condition:
+            second = int(time.time())
+            if self.placeholder_renderer is not None and second != self.placeholder_second:
+                self.frame = self.placeholder_renderer()
+                self.placeholder_second = second
                 self.condition.notify_all()
 
     def get_latest_frame(self, not_older = None):
@@ -62,6 +112,8 @@ class FrameBuffer(object):
             return self.latest_frame, self.latest_timestamp
 
     def stop(self):
+        if self.monoscope_buffer is not None:
+            self.monoscope_buffer.stop()
         self.stop_flag = True
         with self.condition:
             self.condition.notify_all()
@@ -196,6 +248,9 @@ class StreamingHandler(SimpleHTTPRequestHandler):
             super().log_message(format, *args)
 
     def do_GET(self):
+        demand_buffer = self.frames_buffer if urlparse(self.path).path == '/stream' else None
+        if demand_buffer is not None:
+            demand_buffer.acquire_live()
         try:
             self._serve_get()
         except (BrokenPipeError, ConnectionResetError) as error:
@@ -203,6 +258,9 @@ class StreamingHandler(SimpleHTTPRequestHandler):
             # Do not attempt another HTTP response on the closed connection.
             self.close_connection = True
             logging.getLogger().debug("Preview client disconnected while serving %s: %s", self.path, error)
+        finally:
+            if demand_buffer is not None:
+                demand_buffer.release_live()
 
     def _serve_get(self):
         # TODO: CORS headers also to send_error()
@@ -210,7 +268,13 @@ class StreamingHandler(SimpleHTTPRequestHandler):
         query_params = parse_qs(parsed.query)
         path = unquote(parsed.path[1:])
         logging.getLogger().log(logging.DEBUG-1, f"path: %s, query: %s" % (path, query_params))
-        if path == 'stream':
+        if path == 'monoscope':
+            monoscope = self.frames_buffer.monoscope_buffer
+            if monoscope is None:
+                self.send_error(503, 'Monoscope is not ready')
+                return
+            self.frames_buffer = monoscope
+        if path in ('stream', 'monoscope'):
             self._configure_stream_socket()
             self.send_response(200)
             self.send_header('Age', 0)
@@ -224,25 +288,34 @@ class StreamingHandler(SimpleHTTPRequestHandler):
                 start_time = time.time()
                 frame_count = 0
                 frame = None
+                first_frame = True
                 # endless stream
                 while not self.frames_buffer.stop_flag:
                     with self.frames_buffer.condition:
                         # wait for a new frame
-                        self.frames_buffer.condition.wait_for(
+                        changed = self.frames_buffer.condition.wait_for(
                             lambda: self.frames_buffer.stop_flag or
-                            self.frames_buffer.frame is not frame)
+                            self.frames_buffer.frame is not frame, timeout=1.0)
                         if self.frames_buffer.stop_flag:
                             break
+                        # Browsers may wait for the following multipart frame
+                        # before painting. Repeat only placeholders at 1 FPS.
+                        if not changed and (frame is None or self.frames_buffer.latest_frame is not None):
+                            continue
+                        self.frames_buffer.refresh_placeholder()
                         # it's available, pick it up
                         frame = self.frames_buffer.frame
                     # Send immutable bytes outside the shared buffer lock.
                     delivery_started = time.monotonic()
-                    self.wfile.write(b'--FRAME\r\n')
+                    if first_frame:
+                        self.wfile.write(b'--FRAME\r\n')
+                        first_frame = False
                     self.send_header('Content-Type', 'image/jpeg')
                     self.send_header('Content-Length', len(frame))
                     self.end_headers()
                     self.wfile.write(frame)
-                    self.wfile.write(b'\r\n')
+                    # Complete the multipart boundary immediately, including for a static placeholder.
+                    self.wfile.write(b'\r\n--FRAME\r\n')
                     self._wait_stream_drain()
                     self._wait_stream_headroom(time.monotonic() - delivery_started)
                     # count frames
@@ -256,7 +329,7 @@ class StreamingHandler(SimpleHTTPRequestHandler):
             except Exception as e:
                 print(f'Removed streaming client {self.client_address}, {str(e)}')
         elif path == 'snapshot':
-            frame, timestamp = self.frames_buffer.get_latest_frame_info()
+            frame, timestamp = self.frames_buffer.snapshot()
             if frame != None:
                 self.send_response(200)
                 self.send_header('Age', 0)
@@ -271,7 +344,7 @@ class StreamingHandler(SimpleHTTPRequestHandler):
                 self.wfile.write(frame)
 
             else:
-                self.send_error(404, "No image available")
+                self.send_error(503, "No live image available")
         elif path == 'stats':
             stats = {
                 # TODO: some metrics

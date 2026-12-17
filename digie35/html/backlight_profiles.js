@@ -350,6 +350,7 @@ const backlightProfiles = {
     },
 
     async start() {
+        if (window.monoscope_enabled?.()) {this.status("Disable the monoscope before calibration.", true); return;}
         if (this.running) return;
         if (window.whiteBalance?.running) {this.status("Cancel white balance before calibration.", true); return;}
         const cameraId = document.getElementById("camera-list").value;
