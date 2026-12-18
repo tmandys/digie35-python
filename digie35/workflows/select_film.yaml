@@ -1,0 +1,97 @@
+name: Set light and film color
+schema_version: 1
+metadata_profile:
+  fields:
+    film_type:
+      label: Select film type
+      type: choice
+      scopes:
+      - frame
+      persist: false
+      hidden: true
+      choices:
+      - value: BW_negative
+        label: BW negative
+      - value: Color_negative
+        label: Color negative
+      - value: any
+        label: Non specified
+      default: BW_negative
+    autoinc:
+      label: a-Inc
+      type: checkbox
+      scopes:
+      - film
+      persist: false
+      hidden: true
+      default: false
+layout:
+  frame:
+    accordion:
+    - film_type
+  film:
+    accordion:
+    - autoinc
+rules:
+- set:
+    color: '''monochrome'' if film_type == ''BW_negative'' else ''color'''
+- if: film_type == 'BW_negative'
+  'on':
+  - load
+  - change
+  watch:
+  - film_type
+  - autoinc
+  effects:
+  - control: led
+    value: white
+  set:
+    color: '''monochrome'' if film_type == ''BW_negative'' else ''color'''
+- if: film_type == 'Color_negative'
+  'on':
+  - load
+  - change
+  watch:
+  - film_type
+  - autoinc
+  effects:
+  - control: led
+    value: white+red+green+blue
+  set:
+    color: '''monochrome'' if film_type == ''BW_negative'' else ''color'''
+- if: film_type != 'any'
+  'on':
+  - load
+  - change
+  watch:
+  - film_type
+  - autoinc
+  effects:
+  - control: invert
+    expr: film_type != 'any'
+- if: 'True'
+  'on':
+  - load
+  - change
+  watch:
+  - film_type
+  - autoinc
+  effects:
+  - control: autoinc
+    expr: autoinc
+filename:
+  parts:
+    film_type:
+      type: enum
+      used_in_pattern: false
+      editable: capture
+      values:
+      - value: BW_negative
+        name: BW negative
+      - value: Color_negative
+        name: Color negative
+      - value: any
+        name: Non specified
+    autoinc:
+      type: bool
+      used_in_pattern: false

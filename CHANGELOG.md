@@ -1,6 +1,20 @@
 v0.9.3 (2026-12-17)
 ==================
 
+Features
+--------
+  - Project settings with server-side selection of metadata profiles, workflows
+    and sidecar templates; built-in definitions and editable user copies
+  - generated project and film Properties dialogs, inherited metadata and
+    configurable accordion fields; persistent values in .settings.yaml and
+    working values in browser localStorage
+  - Keep properties when creating the next film
+  - workflows replace file templates, separating layout, rules and filename
+    generation; workflow-specific metadata fields extend the selected profile
+  - Jinja sidecar generation during capture replaces Capture presets; supports
+    multiple templates and replacing or appending the image extension
+  - Lightroom XMP template with archival IPTC metadata, scanner identification,
+    monochrome processing, negative inversion, rotation and flip
   - monoscope
   - proxy HDMI stream via digie35_server to avoid TCP congestion
   - auto selection of camera mappings
@@ -8,6 +22,8 @@ v0.9.3 (2026-12-17)
 v0.9.2 (2026-12-02)
 ==================
 
+Features
+--------
   - reversible desktop power-key configuration in digie35_install/uninstall
     for labwc, Wayfire and Openbox; preserves unrelated user configuration
   - support pishutdown on newer Raspberry Pi OS and the legacy shutdown helper

@@ -1143,6 +1143,41 @@
     .mapping-value-suggestions[hidden] { display: none; }
     .mapping-value-suggestions button { display: block; width: 100%; text-align: left; white-space: nowrap; border: 0; padding: .4em .6em; background: transparent; color: inherit; }
     .mapping-value-suggestions button:hover, .mapping-value-suggestions button:focus { background: #dceaff; }
+        #gallery-properties-modal .modal { width: min(700px, calc(100vw - 40px)); max-width: calc(100vw - 40px); }
+        #gallery-properties-controls { border: 0; padding: 0; margin: 0; min-width: 0; }
+        #gallery-properties-fields input[type="text"], #gallery-properties-fields textarea, #gallery-properties-fields select { flex: 1; min-width: 0; width: auto; box-sizing: border-box; }
+        #gallery-properties-fields textarea { height: auto; resize: vertical; }
+        #gallery-properties-fields .property-inherit { flex: 0 0 auto; margin-left: 8px; }
+        .inline-metadata { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 8px; }
+        .inline-metadata:not(:empty) { margin-top: 5px; }
+        .inline-metadata [hidden] { display: none !important; }
+        .inline-metadata .metadata-field { display: inline-flex; flex-direction: column; max-width: 100%; }
+        .inline-metadata .metadata-input-row { display: inline-flex; flex-direction: row; align-items: center; gap: 3px; max-width: 100%; }
+        .inline-metadata label { width: auto; font-weight: normal; }
+        .inline-metadata input[type="text"], .inline-metadata input[type="number"] { min-width: 0; max-width: 100%; box-sizing: border-box; }
+        .inline-metadata textarea { width: 18ch; height: auto; min-height: 0; resize: vertical; }
+        .inline-metadata select { width: auto; max-width: 100%; box-sizing: border-box; }
+        .gallery-selection-row { display: flex; flex-wrap: nowrap; align-items: center; gap: 4px; }
+        .gallery-selection-row > select { flex: 1 1 0; min-width: 0; max-width: 100%; }
+        .gallery-selection-row > button { flex: 0 0 auto; white-space: nowrap; }
+        @media (max-width: 600px) {
+            .gallery-refresh-text { display: none; }
+        }
+        .inline-metadata .property-inherit { flex: 0 0 auto; }
+        .inline-metadata-status:empty { display: none; }
+        .inline-metadata-status { font-size: 12px; color: #b00020; }
+        .metadata-counter-hint { cursor: default; }
+        .metadata-save-error { outline: 1px solid #b00020; }
+        #gallery-properties-status { white-space: pre-wrap; }
+        #gallery-properties-status + .centered-btn { margin-top: 12px; }
+        #project-settings-controls { border: 0; padding: 0; margin: 0; min-width: 0; }
+        #project-settings-modal .modal { width: min(700px, calc(100vw - 40px)); max-width: calc(100vw - 40px); }
+        #project-settings-modal .input-row { flex-wrap: wrap; }
+        #project-settings-modal select { width: 24ch; max-width: 100%; }
+        .project-sidecar-tokens { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+        .project-sidecar-token { display: inline-flex; align-items: center; gap: 6px; border: 1px solid #888; border-radius: 4px; padding: 2px 6px; }
+        .project-sidecar-token button { border: 0; background: transparent; padding: 0 3px; cursor: pointer; color: inherit; }
+        #project-settings-status { white-space: pre-wrap; }
 </style>
 </head>
 
@@ -1219,22 +1254,26 @@
 
             <div class="accordion" id="project-accordion">
                 <div class="header">
+                    <button class="modal-open" data-modal_id="project-settings-modal" title="Project settings">&#9881;</button>
                     <span class="title">Project<span class="subtitle" id="header-project-name"></span></span>
                     <span class="arrow">&#9660;</span>
                 </div>
                 <fieldset id="project-fieldset">
                     <div class="control-set">
+                        <div class="gallery-selection-row">
                         <select id="project-list" onchange="update_project_selection(false);adjust()">
                             <option value="" selected>select project...</option>
                         </select>
-                        <button onclick="sendCommand('LIST_PROJECTS')" title="Reload project repository">Refresh&#x21bb;</button>
+                        <button class="gallery-refresh" aria-label="Refresh project list" onclick="sendCommand('LIST_PROJECTS')" title="Reload project repository"><span class="gallery-refresh-text">Refresh</span><span aria-hidden="true">&#x21bb;</span></button>
+                        </div>
                         <div class="vertical-spacer"><input type="text" id="project_id" class="id" placeholder="enter project id..." maxlength="25" /></div>
-                        <div><textarea id="project_descr" class="description" placeholder="enter project description..."></textarea></div>
+                        <input type="hidden" id="project_descr" />
                         <div>
-                            <button id="create-project-btn" onclick="sendCommand('CREATE_PROJECT', ['project_id', 'project_descr']);">Create</button>
-                            <button id="update-project-btn" onclick="sendCommand('UPDATE_PROJECT', ['project_id', 'project_descr']);sendCommand('LIST_PROJECTS')">Update</button>
+                            <button id="create-project-btn" onclick="inlineMetadata.createProject()">Create</button>
+                            <button id="update-project-btn" onclick="galleryProperties.open('project')">Properties...</button>
                             <button id="delete-project-btn" onclick="sendCommand('DELETE_PROJECT', ['project_id']);sendCommand('LIST_PROJECTS')">Delete</button>
                         </div>
+                        <div id="inline-metadata-project" class="inline-metadata"></div>
                     </div>
                 </fieldset>
             </div>
@@ -1246,24 +1285,27 @@
                 </div>
                 <fieldset id="film-fieldset">
                     <div class="control-set">
+                        <div class="gallery-selection-row">
                         <select id="film-list" onchange="update_project_selection(true);adjust()">
                             <option value="" selected>select film...</option>
                         </select>
-                        <button onclick="sendCommand('GET_PROJECT', ['project_id'])" title="Reload project directory and enumerate films">Refresh&#x21bb;</button>
+                        <button class="gallery-refresh" aria-label="Refresh film list" onclick="sendCommand('GET_PROJECT', ['project_id'])" title="Reload project directory and enumerate films"><span class="gallery-refresh-text">Refresh</span><span aria-hidden="true">&#x21bb;</span></button>
+                        </div>
                         <div class="vertical-spacer">
                             <input type="text" id="film_id" class="id" placeholder="enter film id, e.g. C_001_35" maxlength="25" title="The first digit group is considered as counter and will be incremented inside mask (prefix-counter-suffix). Use enough nulls to reserve place in mask, e.g. BW_001_Agfa, C_002_Kodak, 003, ..." />
                         </div>
-                        <div><textarea id="film_descr" class="description" placeholder="enter film description..."></textarea></div>
+                        <input type="hidden" id="film_descr" />
                         <div class="vertical-spacer horizontal-spacer">
                             <button id="film_id-plus" title="Find next empty film or create new. (P)" onclick="create_next_film_id()">Next film</button>
                             <span id="capture-count" title="Number of captured images in film directory"></span>
                         </div>
                         <div class="vertical-spacer">
-                            <button id="create-film-btn" onclick="sendCommand('CREATE_FILM', ['project_id', 'film_id', 'film_descr']);">Create</button>
-                            <button id="update-film-btn" onclick="sendCommand('UPDATE_FILM', ['project_id', 'film_id', 'film_descr']);sendCommand('GET_PROJECT', ['project_id', 'film_id'])">Update</button>
+                            <button id="create-film-btn" onclick="inlineMetadata.createFilm()">Create</button>
+                            <button id="update-film-btn" onclick="galleryProperties.open('film')">Properties...</button>
                             <button id="delete-film-btn" onclick="sendCommand('DELETE_FILM', ['project_id', 'film_id']);sendCommand('GET_PROJECT', ['project_id'])">Delete</button>
-                            <button class="modal-open" data-modal_id="capture-info-modal" title="Click to show file list of captured pictures">Files</button>
+                            <button id="film-files-btn" disabled class="modal-open" data-modal_id="capture-info-modal" title="Click to show file list of captured pictures">Files</button>
                         </div>
+                        <div id="inline-metadata-film" class="inline-metadata"></div>
                         <div id="file-template-options-film" class="centered-btn vertical-spacer horizontal-wrap-spacer">
                         </div>
                     </div>
@@ -1401,6 +1443,7 @@
                             <label for="capture-mode-serial-rb" accesskey="s" title="It will capture when film frame is ready and is available for motorized adapters only and implies auto move"><input type="radio" name="capture-mode" id="capture-mode-serial-rb" value="serial" /><u>S</u>erial</label>
                             <label for="capture-mode-multi-rb" accesskey="m" title="Capture a specified number of pictures, with or without film advance."><input type="radio" name="capture-mode" id="capture-mode-multi-rb" value="multi" /><u>M</u>ulti</label>
                         </div>
+                        <div id="inline-metadata-frame" class="inline-metadata"></div>
                         <div id="file-template-options-capture" class="centered-btn vertical-spacer horizontal-wrap-spacer">
                         </div>
                         <div id="file-template-options-capture-multi" class="vertical-spacer hidden">
@@ -1643,39 +1686,31 @@
         </div>
         <div id="file-template-editor-modal" class="modal-overlay">
             <div class="modal" style="width: min(850px, 95vw)">
-                <div class="header"><span id="file-template-editor-title" class="title">File template</span><button class="close">&times;</button></div>
+                <div class="header"><span id="file-template-editor-title" class="title">Workflow</span><button class="close">&times;</button></div>
                 <div class="content">
-                    <small id="file-template-hint" class="hint">Paste a YAML template here, or use Copy to customize an existing one. <code>name</code> sets its display name. Fields under <code>parts</code> define the filename and optional controls in Film or Capture.</small>
-                    <details id="file-template-help">
-                        <summary>Quick reference</summary>
-                        <div class="reference">
-                            <p><strong>Filename and controls</strong></p>
-                            <ul>
-                                <li><code>parts</code> maps field IDs to definitions. Parts form the filename in YAML order. Omit folder paths and the file extension; the extension is added automatically.</li>
-                                <li>Each field has a <code>type</code>. Its optional <code>name</code> is its GUI label; <code>description</code> is its tooltip.</li>
-                                <li><code>editable: true</code> (default) or <code>editable: film</code> shows a field in Film; <code>editable: capture</code> places it in Capture. <code>editable: false</code> uses a fixed or automatic value without a control.</li>
-                                <li><code>prefix</code> and <code>suffix</code> surround a nonempty value, e.g. <code>suffix: "_"</code>. <code>required: false</code> allows an empty filename part. <code>enabled: false</code> skips the field.</li>
-                            </ul>
-                            <p><strong>Field types</strong></p>
-                            <ul>
-                                <li><code>string</code>: text from <code>value</code> or user input. Supports <code>{project_id}</code>, <code>{film_id}</code>, <code>{camera_filename}</code> (without extension) and available field values, e.g. <code>{film_type}</code>. <code>regex</code> checks the whole value; <code>max_length</code> limits its length.</li>
-                                <li><code>number</code>: integer with optional <code>min</code>, <code>max</code> and <code>digits</code> for zero padding. Set explicit bounds when needed.</li>
-                                <li><code>counter</code>: finds the first unused number at or above the starting value in the current film. Needs a <code>regex</code> whose first capture group extracts the number from existing filenames, e.g. <code>regex: '_(\d+)$'</code> for a trailing counter. Supports <code>min</code> (default 1), <code>value</code> and <code>digits</code>.</li>
-                                <li><code>datetime</code>: date/time with <code>format</code>, e.g. <code>"%Y%m%d-%H%M%S"</code>. Non-editable fields use the current time. In editable fields, enter <code>NOW</code> for the current time or enter literal text.</li>
-                                <li><code>enum</code>: dropdown with a <code>values</code> list. Each item has a text <code>value</code> and optional display <code>name</code>. Quote numeric-looking values, e.g. <code>value: "135"</code>.</li>
-                                <li><code>bool</code>: checkbox. <code>true_value</code> and <code>false_value</code> define its filename text (default 1 and 0).</li>
-                            </ul>
-                            <p><strong>Optional behavior</strong></p>
-                            <ul>
-                                <li><code>if: "film_type == 'NEG'"</code> includes a part only when its condition is true. Expressions use field IDs as variables. Put calculated fields before fields that reference them.</li>
-                                <li><code>used_in_pattern: false</code> keeps a field for controls or conditions without adding it to the filename. If no active part contributes to the pattern, normal camera-name/timestamp naming is used.</li>
-                                <li><code>multi: true</code> enables template queue controls for preparing values for multiple frames.</li>
-                                <li>Top-level <code>effects</code> entries can have an <code>if</code> condition and an <code>actions</code> list. An action with <code>type: set</code> sets an <code>entity</code> to a <code>value</code>: <code>led</code>, <code>preset</code>, <code>autoinc</code>, or preview <code>invert</code>, <code>flip</code>, <code>rotate</code> (0, 90, 180, 270). Actions apply when the selected template is evaluated in the GUI.</li>
-                            </ul>
-                            <p><strong>Examples:</strong> In the Built-in list, open <em>Extended prefix</em> for simple naming, <em>Extended example</em> for conditions and counters, or <em>Set LED and preset</em> for actions. Use Copy to make your own version.</p>
-                            <p>Use spaces for YAML indentation and <code>#</code> for comments. Save checks syntax, basic structure and field types; check the resulting filename and controls after selecting the template.</p>
-                        </div>
-                    </details>
+                    <small id="file-template-hint" class="hint">Edit workflow YAML. Layout selects accordion fields and controls, rules calculate values and apply explicit effects, and filename generates the name. Use Copy to customize a built-in workflow.</small>
+                    <details id="file-template-help"><summary>Workflow YAML reference</summary><div class="reference">
+<p>Use <code>name</code>, <code>schema_version: 1</code> and separate <code>layout</code>, <code>rules</code>, <code>filename</code> sections. Field definitions start with the selected metadata profile. Workflow-specific fields belong directly in <code>metadata_profile.fields</code>; no separate metadata profile is needed.</p>
+<p>Optional <code>metadata_profile.ref: archive</code> (or <code>user:ID</code>) adds fields from another metadata profile. Merge order: selected profile, referenced profile, inline fields. Properties merge by field ID; conflicting type or scopes are rejected. System field protections still apply.</p>
+<pre>metadata_profile:
+  # ref: archive  # optional reusable metadata definition
+  fields:
+    je_nulka:
+      label: Nulka
+      type: checkbox
+      scopes: [frame]
+      persist: false
+      hidden: true
+layout:
+  frame:
+    accordion: [je_nulka]</pre>
+<p><code>layout: {film: {accordion: [film_type, {control: invert}]}, frame: {accordion: [counter]}}</code> sets field/control order. Supported controls: led, autoinc, invert, flip, rotate, keep_properties. Existing control handlers are used; unsupported LED options are rejected.</p>
+<p>Accordion labels are hidden for text fields and selects, visible for checkboxes. Override with <code>{field: stav, show_label: true}</code> or <code>{control: invert, show_label: true}</code>. Text fields show their label as a placeholder by default; override with <code>{field: lomenina, placeholder: "Number"}</code> (use an empty string to disable). Labels and help remain in tooltips. These options affect accordion layout only, not Properties.</p>
+<p>Metadata input types preserve the original controls: <code>string → text</code>, <code>enum → choice</code>, <code>bool → checkbox</code>; <code>number</code>, <code>counter</code> and <code>datetime</code> keep their names. Integer inputs support <code>min</code>/<code>max</code>; text supports <code>max_length</code>/<code>regex</code>. Counter search regex, digits, prefixes and suffixes belong to <code>filename.parts</code>, not input validation.</p>
+<p><code>rules</code> is an ordered list. A rule may contain <code>if</code>, computed <code>set: {name: expression}</code>, <code>visible: {field: expression}</code>, and <code>effects: [{control: invert, expr: "film_type == 'NEG'"}]</code>. Literal effects use <code>value</code>. Effects run only on <code>on: [load, change]</code>, with optional <code>watch: [film_type]</code>. Filename validation never runs effects. Sidecars use the selected templates in Project settings; there is no Capture preset. Use <code>set: {color: "'monochrome'"}</code> or <code>set: {color: "'color'"}</code> for film color. Invert, rotation and flip are captured with each image as <code>scan.negative</code>, <code>scan.rotation</code>, <code>scan.flipped</code> and the combined EXIF <code>scan.orientation</code> (1–8).</p>
+<p><code>filename: {pattern: "{{ film_id }}_{{ camera_filename }}_{{ stamp }}"}</code> uses Jinja expressions. Alternatively <code>filename.parts</code> supports existing string/number/counter/datetime/bool/enum formatting, conditions, prefixes, suffixes and counter regexes. Capture and filename preview use the same evaluator.</p>
+<p>Working frame inputs use <code>persist: false</code> in metadata. File naming excludes path separators. Existing files are still checked when allocating counter values. Do not write executable Python or JavaScript here.</p>
+</div></details>
                     <label for="file-template-yaml" accesskey="Y"><u>Y</u>AML</label>
                     <textarea id="file-template-yaml" spellcheck="false" style="display:block; width:100%; box-sizing:border-box; height:55vh; font-family:monospace; white-space:pre; overflow:auto" aria-describedby="file-template-hint file-template-editor-status"></textarea>
                     <small id="file-template-editor-status" class="hint" role="status" aria-live="polite"></small>
@@ -1688,14 +1723,124 @@
         </div>
         <div id="file-template-delete-modal" class="modal-overlay">
             <div class="modal">
-                <div class="header"><span class="title">Delete file template</span><button class="close">&times;</button></div>
+                <div class="header"><span class="title">Delete workflow</span><button class="close">&times;</button></div>
                 <div class="content">
-                    <p>Delete template <strong id="file-template-delete-name"></strong>?</p>
+                    <p>Delete workflow <strong id="file-template-delete-name"></strong>?</p>
                     <small id="file-template-delete-status" class="hint" role="status" aria-live="polite"></small>
                     <div class="dialog-actions">
                         <button id="file-template-delete-cancel" type="button" onclick="close_modal()">Cancel</button>
                         <button id="file-template-delete-confirm" type="button" onclick="fileTemplates.confirmDelete()">Delete</button>
                     </div>
+                </div>
+            </div>
+        </div>
+        <div id="metadata-profile-editor-modal" class="modal-overlay">
+            <div class="modal" style="width: min(850px, 95vw)">
+                <div class="header"><span id="metadata-profile-editor-title" class="title">Metadata profile</span><button class="close">&times;</button></div>
+                <div class="content">
+                    <small id="metadata-profile-hint" class="hint">Edit the YAML definition of metadata fields. Built-in profiles are read-only; use Copy to customize one. Custom profiles are stored on the server in metadata_profiles under its storage directory.</small>
+                    <details id="metadata-profile-help">
+                        <summary>Quick reference</summary>
+                        <div class="reference">
+                            <p><code>schema_version: 1</code>, <code>id</code> and <code>name</code> identify the definition. The server assigns a separate stable storage ID when creating a custom profile; changing the display name does not break its selection.</p>
+                            <p><code>fields</code> maps stable field IDs to definitions. Keep IDs used by sidecar templates unchanged. Each added field needs <code>label</code>, <code>type</code> and <code>scopes</code>.</p>
+                            <ul>
+                                <li>Types: <code>text</code>, <code>multiline</code>, <code>list</code> (strings), <code>choice</code>, <code>checkbox</code> (boolean), <code>number</code> (integer), <code>counter</code> (integer, minimum 1 by default), <code>datetime</code> (text in the filename format; <code>NOW</code> means capture time).</li>
+                                <li>Scopes: <code>[project]</code>, <code>[film]</code>, <code>[frame]</code> or a combination.</li>
+                                <li><code>default</code> supplies an initial value; <code>help</code> describes the field.</li>
+                                <li><code>choices</code> is a list of values, or items with <code>value</code> and <code>label</code>. Preserve boolean, integer and null types.</li>
+                                <li>Accordion layout is selected by Workflow in Project settings. Metadata defines field IDs, types, defaults and storage.</li>
+                                <li><code>hidden: true</code> hides a field only in Properties (default: <code>false</code>). A field may appear both in Properties and in its accordion.</li>
+                                <li><code>persist: true</code> stores values in gallery settings (default). Inline fields save on <code>change</code>: text after editing and leaving the field; selects and checkboxes immediately. Empty values remove the stored entry.</li>
+                                <li><code>persist: false</code> keeps working values in browser localStorage, separately by metadata profile and scope. They survive refresh and continue across projects and films. Inline values are available to File template by the same field ID and take precedence over its input values.</li>
+                                <li>Field example: <code>film_type: {label: Film type, type: choice, scopes: [film], choices: [NEG, POS], hidden: true, persist: true}</code>. Add its ID to the workflow <code>layout.film.accordion</code> to display it there.</li>
+                                <li><code>inherit: true</code> requests project-to-film-to-frame inheritance. Descriptions remain separate unless explicitly configured.</li>
+                            </ul>
+                            <p>System fields come from <code>default.yaml</code>. Only their <code>default</code>, <code>label</code>, <code>help</code>, <code>hidden</code> and <code>persist</code> may differ. Missing system fields are added automatically. Do not change their type or scopes.</p>
+                            <p>Quote naming patterns: <code>default: "{n}"</code> or <code>default: "H4-{n:03d}"</code>. Profile defaults are intended for new projects; existing project values are not rewritten.</p>
+                            <p>Use spaces for indentation. Save validates the YAML and field definitions. Device identity, orientation and negative state are supplied by the scan, not by editable fields. This editor configures definitions; sidecar generation from metadata is not connected yet.</p>
+                        </div>
+                    </details>
+                    <label for="metadata-profile-yaml" accesskey="Y"><u>Y</u>AML</label>
+                    <textarea id="metadata-profile-yaml" spellcheck="false" style="display:block; width:100%; box-sizing:border-box; height:55vh; font-family:monospace; white-space:pre; overflow:auto" aria-describedby="metadata-profile-hint metadata-profile-editor-status"></textarea>
+                    <small id="metadata-profile-editor-status" class="hint" role="status" aria-live="polite"></small>
+                    <div class="dialog-actions" style="margin-top: 1em">
+                        <button id="metadata-profile-save" type="button" onclick="metadataProfiles.save()">Save</button>
+                        <button id="metadata-profile-cancel" type="button" onclick="close_modal()">Cancel</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <div id="metadata-profile-delete-modal" class="modal-overlay">
+            <div class="modal">
+                <div class="header"><span class="title">Delete metadata profile</span><button class="close">&times;</button></div>
+                <div class="content">
+                    <p>Delete template <strong id="metadata-profile-delete-name"></strong>?</p>
+                    <small id="metadata-profile-delete-status" class="hint" role="status" aria-live="polite"></small>
+                    <div class="dialog-actions">
+                        <button id="metadata-profile-delete-cancel" type="button" onclick="close_modal()">Cancel</button>
+                        <button id="metadata-profile-delete-confirm" type="button" onclick="metadataProfiles.confirmDelete()">Delete</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <div id="gallery-properties-modal" class="modal-overlay">
+            <div class="modal">
+                <div class="header"><span class="title" id="gallery-properties-title">Properties</span><button class="close">&times;</button></div>
+                <div class="content">
+                    <small class="hint" id="gallery-properties-profile"></small>
+                    <fieldset id="gallery-properties-controls"><div id="gallery-properties-fields"></div></fieldset>
+                    <div id="gallery-properties-status" role="status"></div>
+                    <div class="centered-btn vertical-spacer horizontal-spacer">
+                        <button id="gallery-properties-save" onclick="galleryProperties.save()">Save</button>
+                        <button onclick="close_modal()">Cancel</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <div id="project-settings-modal" class="modal-overlay">
+            <div class="modal">
+                <div class="header">
+                    <span class="title">Project settings</span>
+                    <button class="close">&times;</button>
+                </div>
+                <div class="content">
+                    <fieldset id="project-settings-controls" disabled>
+                        <div class="form-group vertical-spacer">
+                            <div class="input-row">
+                                <label for="project-metadata-profile" accesskey="m"><u>M</u>etadata profile</label>
+                                <select id="project-metadata-profile" style="width:25ch" onchange="projectSettings.describe(); projectSettings.save()"></select>
+                                <button type="button" onclick="metadataProfiles.open('new')">New</button>
+                                <button type="button" id="metadata-profile-copy" onclick="metadataProfiles.open('copy')" disabled>Copy</button>
+                                <button type="button" id="metadata-profile-edit" onclick="metadataProfiles.open('edit')" disabled>View</button>
+                                <button type="button" id="metadata-profile-delete" onclick="metadataProfiles.remove()" disabled>Delete</button>
+                            </div>
+                            <small class="hint">Define the metadata fields used for projects, films and frames. The selection is stored on the server and shared by all projects and connected browsers.</small>
+                            <small class="hint" id="project-metadata-help"></small>
+                        </div>
+                    <div class="form-group vertical-spacer">
+                        <div class="input-row">
+                            <label for="file-template-list" accesskey="w"><u>W</u>orkflow</label>
+                            <select id="file-template-list" name="template_id" style="width:25ch" onchange="fileTemplates.selectionChanged(); projectSettings.save()">
+                                <option value="" selected>--default--</option>
+                            </select>
+                            <button type="button" onclick="fileTemplates.open('new')">New</button>
+                            <button type="button" id="file-template-copy" onclick="fileTemplates.open('copy')" disabled>Copy</button>
+                            <button type="button" id="file-template-edit" onclick="fileTemplates.open('edit')" disabled>View</button>
+                            <button type="button" id="file-template-delete" onclick="fileTemplates.remove()" disabled>Delete</button>
+                        </div>
+                        <small class="hint">Shared workflow: accordion layout, rules, effects and filename generation. Validation only calculates; effects run on film load or value changes. Built-in workflows are read-only; use Copy.</small>
+                    </div>
+                        <div class="form-group vertical-spacer">
+                            <div class="input-row">
+                                <label for="project-sidecar-add" accesskey="s"><u>S</u>idecar templates</label>
+                                <select id="project-sidecar-add" style="width:30ch" onchange="projectSettings.add(this.value)"></select>
+                            </div>
+                            <div id="project-sidecar-selected" class="project-sidecar-tokens"></div>
+                            <small class="hint">Select output templates shared by all projects. Remove an item with its cross. An empty selection means no sidecars.</small>
+                        </div>
+                    </fieldset>
+                    <div id="project-settings-status" role="status"></div>
                 </div>
             </div>
         </div>
@@ -2021,16 +2166,13 @@
                     </div>
                     <div class="form-group vertical-spacer">
                         <div class="input-row">
-                            <label for="file-template-list" accesskey="t">File <u>t</u>emplate</label>
-                            <select id="file-template-list" name="template_id" style="width:20ch" onchange="fileTemplates.selectionChanged(); sendCommand('GET_TEMPLATE', [this.id])">
-                                <option value="" selected>--default--</option>
-                            </select>
-                            <button type="button" onclick="fileTemplates.open('new')">New</button>
-                            <button type="button" id="file-template-copy" onclick="fileTemplates.open('copy')" disabled>Copy</button>
-                            <button type="button" id="file-template-edit" onclick="fileTemplates.open('edit')" disabled>View</button>
-                            <button type="button" id="file-template-delete" onclick="fileTemplates.remove()" disabled>Delete</button>
+                            <label for="keep-film-properties-cb" accesskey="k"><u>K</u>eep properties</label>
+                            <div class="switch-container"><label class="switch">
+                                <input type="checkbox" id="keep-film-properties-cb" />
+                                <span class="slider round"></span>
+                            </label></div>
                         </div>
-                        <small class="hint">Define the pattern used for image file naming. Additionally, control values can trigger side effects such as LED behaviour or <i>Preset</i> selection. Templates are stored on the server. Built-in templates are read-only; use Copy to customize one</small>
+                        <small class="hint">Copy saved film properties from the current film when creating a new one. Otherwise, use the metadata profile defaults. Inherited values remain inherited; working values stay in this browser.</small>
                     </div>
                     <div class="form-group vertical-spacer">
                         <div class="input-row">
@@ -2401,16 +2543,6 @@
                     </div>
                     <div class="form-group vertical-spacer">
                         <div class="input-row">
-                            <label for="preset-list" accesskey="p"><u>P</u>reset</label>
-                            <select id="preset-list" style="width:20ch">
-                                <option value="" selected>--no XMP file--</option>
-                            </select>
-                        </div>
-                        <small class="hint">Create an XMP file linked to the image, referencing metadata such as preview orientation. Alternatively, this information can be embedded into a preset, allowing actions like automatic negative inversion during gallery browsing (e.g. in <i>Adobe Bridge</i>)</small>
-                    </div>
-
-                    <div class="form-group vertical-spacer">
-                        <div class="input-row">
                             <label for="save-preview-cb" accesskey="v" >Archive pre<u>v</u>iew</label>
                             <div class="switch-container">
                                 <label class="switch">
@@ -2499,6 +2631,11 @@
     <div id="screen-notification" class="screen-notification"></div>
 </body>
 
+<script src="metadata_profiles.js"></script>
+<script src="project_settings.js"></script>
+<script src="gallery_properties.js"></script>
+<script src="inline_metadata.js"></script>
+<script src="workflow.js"></script>
 <script>
 	const FRAME_WIDTH_IN_MM = 36+2;
 	const MOVE_BY_IN_MM = 0.4; // TODO: how is calculated movement when 3 / 0.4 gives 1.2 ?
@@ -2625,7 +2762,7 @@
             window.last_project_list_idx = project_list.selectedIndex;
             window.last_film_list_idx = null;
             const project_id = document.getElementById("project_id");
-            project_id.value = project_list.value;
+            sync_gallery_id(project_id, [window.current_volume, project_list.value], project_list.value);
             set_visible(project_id, project_list.value == "");
             project_id.readOnly = project_list.value != "";
             document.getElementById("header-project-name").textContent = project_id.value;
@@ -2656,9 +2793,9 @@
             window.last_film_list_idx = film_list.selectedIndex;
 
             const film_id = document.getElementById("film_id");
-            film_id.value = film_list.value;
-            set_visible(film_id, film_id.value == "", "inline-block");
-            film_id.readOnly = film_id.value != "";
+            sync_gallery_id(film_id, [window.current_volume, project_list.value, film_list.value], film_list.value);
+            set_visible(film_id, film_list.value == "", "inline-block");
+            film_id.readOnly = film_list.value != "";
             document.getElementById("header-film-name").textContent = film_id.value;
             document.getElementById("film_descr").value =
                 film_list.selectedIndex > 0 ? film_list.options[film_list.selectedIndex]._custom_data["descr"] : "";
@@ -2680,6 +2817,7 @@
 
         document.getElementById("create-film-btn").disabled = (project_list.value == "") || (film_list.value != "");
         document.getElementById("update-film-btn").disabled = (project_list.value == "") || (film_list.value == "");
+        document.getElementById("film-files-btn").disabled = document.getElementById("update-film-btn").disabled;
         document.getElementById("delete-film-btn").disabled = document.getElementById("update-film-btn").disabled || (cnt >0);
 
         document.getElementById("motion-fieldset").disabled = !connected || typeof window.capabilities == "undefined" || !window.capabilities.motorized;
@@ -2715,6 +2853,8 @@
         if (elem.disabled) {
             elem.checked = false;
         }
+        inlineMetadata.sync();
+        workflowUI.sync();
         window.autoFocus?.update();
     }
 
@@ -3066,6 +3206,7 @@
 
     function create_next_film_id() {
         const list = document.getElementById("film-list");
+        const sourceFilm = list.value;
         if (list.selectedIndex > 0) {
             var it = parse_id_as_int(list.options[list.selectedIndex].text);
             if (it.len == 0) {
@@ -3111,7 +3252,7 @@
             screen_notification(s);
         }
         document.getElementById("film_descr").value = "";
-        document.getElementById("create-film-btn").onclick();
+        inlineMetadata.createFilm(sourceFilm);
     }
 
     function check_multicapture() {
@@ -3363,6 +3504,8 @@
                             }
 
                             adjust_backlight(true, false);
+                        } else if (["GET_PROJECT_SETTINGS", "SET_PROJECT_SETTINGS", "PROJECT_SETTINGS"].includes(data.cmd)) {
+                            projectSettings.receive(data.payload, data.cmd === "SET_PROJECT_SETTINGS");
                         } else if (data.cmd === "CAMERA_SELECTION" || data.cmd === "SET_CAMERA_SELECTION" || data.cmd === "GET_CAMERA_SELECTION" || data.cmd === "SET_AUTO_CAMERA_MAPPING") {
                             receive_camera_selection(data.payload);
                         } else if (data.cmd == "CAMERA") {
@@ -3433,22 +3576,6 @@
                             }
                             if (typeof data.payload.volume != "undefined") {
                                 update_volume_info(data.payload.volume);
-                            }
-                            if (typeof data.payload.preset_list != "undefined") {
-                                const list = []
-                                data.payload.preset_list.forEach((item) => {
-                                    list.push({"id": item});
-                                });
-                                update_select_options("preset-list", list, "id", "id");
-                            }
-                            if (typeof data.payload.file_template_list != "undefined") {
-                                const list = []
-                                for (const [key, value] of Object.entries(data.payload.file_template_list)) {
-                                    list.push({"id": key, "name": value});
-                                }
-                                update_select_options("file-template-list", list, "id", "name");
-                                fileTemplates.groupOptions();
-                                fileTemplates.selectionChanged();
                             }
                             if (data.cmd == "LIST_CAMERA_PROFILES" || data.cmd == "SAVE_CAMERA_PROFILE" || data.cmd == "DELETE_CAMERA_PROFILE") {
                                 cameraProfiles.receive(data.payload);
@@ -3592,7 +3719,7 @@
                                 if (data.payload.client_count > 1) {
                                     sendCommand("GET");
                                 }
-                                sendCommand("GET_TEMPLATE", ["file-template-list"]);
+                                sendCommand("GET_PROJECT_SETTINGS");
                                 document.onkeydown = do_onkeydown;
                                 document.onkeyup = do_onkeyup;
                                 adjust_adapter({"movement": 0, });
@@ -3939,6 +4066,8 @@
     function close_modal() {
         const elem = get_modal();
         if (["file-template-editor-modal", "file-template-delete-modal"].includes(elem?.id) && fileTemplates.pending) return;
+        if (elem?.id === "gallery-properties-modal" && galleryProperties.pending) return;
+        if (["metadata-profile-editor-modal", "metadata-profile-delete-modal"].includes(elem?.id) && metadataProfiles.pending) return;
         if (["film-delete-modal", "film-move-modal"].includes(elem?.id) && typeof filmBrowser !== "undefined" && filmBrowser.pending) return;
         if (elem?.id === "backlight-calibration-modal" && backlightProfiles.running) {
             backlightProfiles.cancel();
@@ -3946,6 +4075,7 @@
         }
         if (elem) {
             elem.classList.remove("modal-active");
+            if (elem.id === "gallery-properties-modal") inlineMetadata.invalidate();
             if (window.modal_stack.length > 0) {
                 const elem = window.modal_stack.pop();
                 elem.classList.add("modal-active");
@@ -5016,6 +5146,8 @@
             window.snapshot_canvas_ctx = null;
         }
         adjust_media_viewer();
+        inlineMetadata.sync();
+        workflowUI.sync();
         window.autoFocus?.update();
         window.whiteBalance?.update();
     }
@@ -5485,6 +5617,7 @@
         });
 
         const _listener_modal_open = function(event) {
+            if (this.getAttribute("data-modal_id") === "project-settings-modal") projectSettings.open();
             if (this.getAttribute("data-modal_id") === "camera-profile-modal") {
                 document.getElementById("camera-auto-mapping").disabled = true;
                 sendCommand("GET_CAMERA_SELECTION");
@@ -6506,15 +6639,14 @@
             "preview.wb_delay": "snapshot-wb-delay",
             "preview.vision": "stream-vision-cb",
             "control.autoinc": "autoinc-cb",
+            "film.keep_properties": "keep-film-properties-cb",
             "control.automove": "automove-cb",
             "control.vision.alignment": "vision-alignment-cb",
             "control.vision.capture-on-load": "vision-capture-on-load-cb",
             "control.autolead": "autolead-cb",
             "control.reverse": "reverse-cb",
             "control.sticky": "sticky-cb",
-            "control.preset": "preset-list",
             "control.save_preview": "save-preview-cb",
-            "control.file_template": "file-template-list",
             "control.frame_correction": "frame-correction",
             "control.auto_correction": "autocorrection-cb",
             "control.flattening": "flattening-cb",
@@ -6692,7 +6824,6 @@
                         const delay = Number(document.getElementById("trigger-delay-rng").value) * 500;
                         var params = {"wire_trigger": true, "delay": delay, "focus+shutter": shoot_mode[1]=="f-fs"};
                     }
-                    params.preset = document.getElementById("preset-list").value;
                     params.save_preview = document.getElementById("save-preview-cb").checked;
                     const profileMode = window.cameraProfiles?.selectedMode?.() || "mf";
                     const profile = window.cameraProfiles?.selected?.();
@@ -7488,6 +7619,7 @@
     }
 
     function set_file_template_values(values) {
+        workflowUI.setValues(values);
         const opts = [
             ...document.getElementById("file-template-options-film").querySelectorAll("input, select"),
             ...document.getElementById("file-template-options-capture").querySelectorAll("input, select")
@@ -7531,6 +7663,7 @@
             }
             values[elem.name] = val;
         });
+        Object.assign(values, workflowUI.valuesEx());
         return {"template_id": document.getElementById("file-template-list").value, "values": values};
     }
 
@@ -7542,18 +7675,26 @@
                 values[key] = data["values"][key]["value"];
             }
         })
-        return {"template_id": data["template_id"], "values": values};
+        return {"template_id": data["template_id"], "values": {...values, ...inlineMetadata.values()}};
     }
 
     // Live validation is only presentation feedback.  A template such as CTK
     // derives required fields from film_id, so validating during the transient
     // state before a film is selected produces a stale, misleading error.
     // Capture keeps its independent server-side validation.
-    function validate_file_template_live(values = get_file_template_values()) {
-        const projectId = document.getElementById("project_id").value;
-        const filmId = document.getElementById("film_id").value;
-        if (!values.template_id || !projectId || !filmId) return;
-        sendCommand("VALIDATE_TEMPLATE", ["project_id", "film_id"], values);
+    async function validate_file_template_live(values = get_file_template_values()) {
+        const projectId = document.getElementById("project-list").value;
+        const filmId = document.getElementById("film-list").value;
+        if (!projectId || !filmId) return;
+        const generation = inlineMetadata.generation;
+        const serial = window.workflow_validation_serial = (window.workflow_validation_serial || 0) + 1;
+        try {
+            const data = await backlightProfiles.request('VALIDATE_TEMPLATE', {...values, project_id:projectId, film_id:filmId});
+            if (generation !== inlineMetadata.generation || serial !== window.workflow_validation_serial || data.template_id !== document.getElementById('file-template-list').value) return;
+            adjust_file_template(data);
+        } catch (error) {
+            if (generation === inlineMetadata.generation && serial === window.workflow_validation_serial) update_status_info(error.message, 'WORKFLOW_FILENAME');
+        }
     }
 
     function adjust_file_template(tpl) {
@@ -7578,36 +7719,8 @@
                 }
             }
         }
-        document.getElementById("header-capture-filename").innerHTML = tpl.filename;
-        tpl.actions.forEach(action => {
-            if (action.type == "set") {
-                switch (action.entity) {
-                    case "led":
-                        document.getElementById("backlight-color-list").value = action.value;
-                        // check if enabled ??
-                        adjust_backlight(true);
-                        break;
-                    case "preset":
-                        document.getElementById("preset-list").value = action.value;
-                        break;
-                    case "autoinc":
-                        document.getElementById("autoinc-cb").checked = action.value;
-                        break;
-                    case "invert":
-                    case "flip":
-                        document.getElementById("stream-"+action.entity+"-cb").checked = action.value;
-                        adjust_media_viewer();
-                        break;
-                    case "rotate":
-                        const rotate_elem = document.getElementById("stream-rotate"+String(action.value)+"-rb");
-                        if (rotate_elem) {
-                            rotate_elem.checked = true;
-                        }
-                        adjust_media_viewer();
-                        break;
-                }
-            }
-        });
+        document.getElementById("header-capture-filename").textContent = tpl.filename;
+        workflowUI.presentation(tpl);
 
         if (document.getElementById("film_id").value != "") {
             const errs = [];
@@ -7616,8 +7729,15 @@
                     errs.push(`${part_id}: ${err}`);
                 }
             }
-            update_status_info(errs.join("|"));
+            update_status_info(errs.join(" | "), "WORKFLOW_FILENAME", errs.length === 0, true);
         }
+    }
+
+    // Refreshing options must not erase a name being entered for a new item.
+    function sync_gallery_id(input, context, selected) {
+        const key = JSON.stringify(context);
+        if (input.dataset.galleryContext !== key || selected) input.value = selected;
+        input.dataset.galleryContext = key;
     }
 
     function update_project_selection(film_update) {

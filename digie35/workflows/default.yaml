@@ -1,0 +1,6 @@
+name: Default
+schema_version: 1
+layout: {}
+rules: []
+filename:
+  pattern: '{{ camera_filename }}_{{ stamp }}'

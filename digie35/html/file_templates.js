@@ -36,14 +36,14 @@ const fileTemplates = {
         editor.readOnly = true;
         document.getElementById("file-template-save").hidden = readOnly;
         document.getElementById("file-template-cancel").textContent = readOnly ? "Close" : "Cancel";
-        document.getElementById("file-template-editor-title").textContent = `${readOnly ? "View" : mode === "edit" ? "Edit" : mode === "copy" ? "Copy" : "New"} file template`;
+        document.getElementById("file-template-editor-title").textContent = `${readOnly ? "View" : mode === "edit" ? "Edit" : mode === "copy" ? "Copy" : "New"} workflow`;
         this.status("");
         show_modal("file-template-editor-modal");
         this.pending = true;
         document.getElementById("file-template-save").disabled = true;
         try {
-            const text = mode === "new" ? 'name: My template\nparts:\n  filename:\n    type: string\n    value: "{project_id}_{film_id}_{camera_filename}"\n    editable: false\n' :
-                (await backlightProfiles.request("FILE_TEMPLATE_GET", {id: selected})).text;
+            const text = mode === "new" ? 'name: My workflow\nschema_version: 1\nlayout: {}\nrules: []\nfilename:\n  pattern: "{{ film_id }}_{{ camera_filename }}_{{ stamp }}"\n' :
+                (await backlightProfiles.request("WORKFLOW_GET", {id: selected})).text;
             editor.value = text;
             editor.readOnly = readOnly;
             document.getElementById("file-template-save").disabled = false;
@@ -54,28 +54,17 @@ const fileTemplates = {
         } catch (error) { this.status(error.message); }
         finally { this.pending = false; }
     },
-    async refresh(id) {
-        const data = await backlightProfiles.request("FILE_TEMPLATE_LIST");
-        const select = document.getElementById("file-template-list");
-        select.replaceChildren(new Option("--default--", ""));
-        data.templates.forEach(item => select.add(new Option(item.name, item.id)));
-        select.value = data.templates.some(item => item.id === id) ? id : "";
-        this.groupOptions();
-        this.selectionChanged();
-        localStorage.setItem("control.file_template", select.value);
-        sendCommand("GET_TEMPLATE", [select.id]);
-    },
     async save() {
         if (this.pending || document.getElementById("file-template-yaml").readOnly) return;
         this.pending = true;
         document.getElementById("file-template-save").disabled = true;
         this.status("");
         try {
-            const result = await backlightProfiles.request("FILE_TEMPLATE_SAVE", {
+            const result = await backlightProfiles.request("WORKFLOW_SAVE", {
                 id: this.id, text: document.getElementById("file-template-yaml").value
             });
             this.id = result.id;
-            await this.refresh(result.id);
+            projectSettings.receive(result.settings);
             this.pending = false;
             if (get_modal()?.id === "file-template-editor-modal") close_modal();
         } catch (error) { this.status(error.message); }
@@ -101,9 +90,9 @@ const fileTemplates = {
         this.pending = true;
         document.getElementById("file-template-delete-confirm").disabled = true;
         try {
-            await backlightProfiles.request("FILE_TEMPLATE_DELETE", {id});
+            const result = await backlightProfiles.request("WORKFLOW_DELETE", {id});
             this.deleteId = null;
-            await this.refresh("");
+            projectSettings.receive(result.settings);
             this.pending = false;
             if (get_modal()?.id === "file-template-delete-modal") close_modal();
         } catch (error) {

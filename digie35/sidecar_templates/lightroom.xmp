@@ -1,0 +1,123 @@
+{#
+id: lightroom
+name: Lightroom
+schema_version: 1
+extension: xmp
+replace_extension: true
+description: XMP file with IPTC metadata and optional film inversion and rotation for Lightroom, Adobe Bridge etc.
+#}
+{#
+Capture context: project, film, frame and scan are dictionaries.
+Optional descriptive fields belong to frame unless explicitly noted.
+Descriptions are not inherited automatically.
+Optional frame fields: title, description (Caption), user_comment, headline,
+copyright, copyright_marked (bool or null), creators (list), keywords (list),
+country, country_code, state, city, sublocation, date_created,
+contact_email, contact_website, persons (list), event, source, instructions.
+date_created is an XMP/ISO date string (YYYY, YYYY-MM or YYYY-MM-DD),
+never the scan date. Preserve the precision supplied by the archive.
+GPS fields are prevalidated XMP strings: gps_latitude/gps_longitude
+(e.g. 50,5.0N / 14,25.0E), gps_altitude (nonnegative rational, e.g. 250/1),
+gps_altitude_ref (0 above sea level, 1 below), gps_direction (rational),
+gps_direction_ref (T true north, M magnetic). Do not use scanner coordinates.
+Altitude and direction are emitted only with their reference values.
+scan.device_name is optional (defaults to Digie35); device_id, hardware_version,
+software_version and scanned_at are supplied by the server, not the operator.
+Instructions combines the device information with optional frame.instructions.
+scan.rotation (0/90/180/270) and scan.flipped (bool) are also available.
+Required: scan.negative (bool), scan.orientation (EXIF integer 1..8),
+film.color ("color" or "monochrome").
+Render with autoescape=True and StrictUndefined, then validate XML.
+IPTC reference: https://iptc.org/std/photometadata/specification/IPTC-PhotoMetadata-2025.1.html
+Tone curves and process version preserve the existing Digie35 presets.
+Not yet verified by importing into Lightroom. No camera EXIF is fabricated.
+#}
+<x:xmpmeta xmlns:x="adobe:ns:meta/">
+  <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+    <rdf:Description rdf:about=""
+        xmlns:dc="http://purl.org/dc/elements/1.1/"
+        xmlns:exif="http://ns.adobe.com/exif/1.0/"
+        xmlns:xmpRights="http://ns.adobe.com/xap/1.0/rights/"
+        xmlns:Iptc4xmpExt="http://iptc.org/std/Iptc4xmpExt/2008-02-29/"
+        xmlns:tiff="http://ns.adobe.com/tiff/1.0/"
+        xmlns:photoshop="http://ns.adobe.com/photoshop/1.0/"
+        xmlns:Iptc4xmpCore="http://iptc.org/std/Iptc4xmpCore/1.0/xmlns/"
+        xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/"
+        xmlns:digie35="https://digie35.com/ns/1.0/"
+        tiff:Orientation="{{ scan.orientation }}"
+        crs:ProcessVersion="6.7"
+        crs:Saturation="{{ -100 if film.color == 'monochrome' else 0 }}"
+        crs:ToneCurveName="Custom">
+      <crs:ToneCurvePV2012>
+        <rdf:Seq>
+          <rdf:li>{{ '0, 255' if scan.negative else '0, 0' }}</rdf:li>
+          <rdf:li>{{ '255, 0' if scan.negative else '255, 255' }}</rdf:li>
+        </rdf:Seq>
+      </crs:ToneCurvePV2012>
+      {% for channel in ['Red', 'Green', 'Blue'] %}
+      <crs:ToneCurvePV2012{{ channel }}>
+        <rdf:Seq><rdf:li>0, 0</rdf:li><rdf:li>255, 255</rdf:li></rdf:Seq>
+      </crs:ToneCurvePV2012{{ channel }}>
+      {% endfor %}
+      {% for field, tag in [('title', 'title'), ('description', 'description'), ('copyright', 'rights')] %}
+      {% if frame.get(field) %}
+      <dc:{{ tag }}><rdf:Alt><rdf:li xml:lang="x-default">{{ frame[field] }}</rdf:li></rdf:Alt></dc:{{ tag }}>
+      {% endif %}
+      {% endfor %}
+      {% if frame.get('creators') %}
+      <dc:creator><rdf:Seq>
+        {% for creator in frame.creators %}<rdf:li>{{ creator }}</rdf:li>{% endfor %}
+      </rdf:Seq></dc:creator>
+      {% endif %}
+      {% if frame.get('keywords') %}
+      <dc:subject><rdf:Bag>
+        {% for keyword in frame.keywords %}<rdf:li>{{ keyword }}</rdf:li>{% endfor %}
+      </rdf:Bag></dc:subject>
+      {% endif %}
+      {% for field, tag in [('headline', 'Headline'), ('credit', 'Credit'), ('source', 'Source'), ('city', 'City'), ('state', 'State'), ('country', 'Country')] %}
+      {% if frame.get(field) %}<photoshop:{{ tag }}>{{ frame[field] }}</photoshop:{{ tag }}>{% endif %}
+      {% endfor %}
+      {% if frame.get('country_code') %}<Iptc4xmpCore:CountryCode>{{ frame.country_code }}</Iptc4xmpCore:CountryCode>{% endif %}
+      {% if frame.get('user_comment') %}
+      <exif:UserComment><rdf:Alt><rdf:li xml:lang="x-default">{{ frame.user_comment }}</rdf:li></rdf:Alt></exif:UserComment>
+      {% endif %}
+      {% if frame.get('copyright_marked') is sameas true or frame.get('copyright_marked') is sameas false %}
+      <xmpRights:Marked>{{ 'True' if frame.copyright_marked else 'False' }}</xmpRights:Marked>
+      {% endif %}
+      {% if frame.get('sublocation') %}<Iptc4xmpCore:Location>{{ frame.sublocation }}</Iptc4xmpCore:Location>{% endif %}
+      {% if frame.get('date_created') %}<photoshop:DateCreated>{{ frame.date_created }}</photoshop:DateCreated>{% endif %}
+      {% if frame.get('contact_email') or frame.get('contact_website') %}
+      <Iptc4xmpCore:CreatorContactInfo rdf:parseType="Resource">
+        {% if frame.get('contact_email') %}<Iptc4xmpCore:CiEmailWork>{{ frame.contact_email }}</Iptc4xmpCore:CiEmailWork>{% endif %}
+        {% if frame.get('contact_website') %}<Iptc4xmpCore:CiUrlWork>{{ frame.contact_website }}</Iptc4xmpCore:CiUrlWork>{% endif %}
+      </Iptc4xmpCore:CreatorContactInfo>
+      {% endif %}
+      {% if frame.get('persons') %}
+      <Iptc4xmpExt:PersonInImage><rdf:Bag>
+        {% for person in frame.persons %}<rdf:li>{{ person }}</rdf:li>{% endfor %}
+      </rdf:Bag></Iptc4xmpExt:PersonInImage>
+      {% endif %}
+      {% if frame.get('event') %}
+      <Iptc4xmpExt:Event><rdf:Alt><rdf:li xml:lang="x-default">{{ frame.event }}</rdf:li></rdf:Alt></Iptc4xmpExt:Event>
+      {% endif %}
+      {% if frame.get('gps_latitude') and frame.get('gps_longitude') %}
+      <exif:GPSLatitude>{{ frame.gps_latitude }}</exif:GPSLatitude>
+      <exif:GPSLongitude>{{ frame.gps_longitude }}</exif:GPSLongitude>
+      {% endif %}
+      {% if frame.get('gps_altitude') is not none and frame.get('gps_altitude') != '' and frame.get('gps_altitude_ref') in [0, 1] %}
+      <exif:GPSAltitude>{{ frame.gps_altitude }}</exif:GPSAltitude>
+      <exif:GPSAltitudeRef>{{ frame.gps_altitude_ref }}</exif:GPSAltitudeRef>
+      {% endif %}
+      {% if frame.get('gps_direction') is not none and frame.get('gps_direction') != '' and frame.get('gps_direction_ref') in ['T', 'M'] %}
+      <exif:GPSImgDirection>{{ frame.gps_direction }}</exif:GPSImgDirection>
+      <exif:GPSImgDirectionRef>{{ frame.gps_direction_ref }}</exif:GPSImgDirectionRef>
+      {% endif %}
+      <photoshop:Instructions>Digitized with {{ scan.get('device_name') or 'Digie35' }}{% if scan.get('hardware_version') is not none and scan.get('hardware_version') != '' %}, HW {{ scan.hardware_version }}{% endif %}{% if scan.get('device_id') is not none and scan.get('device_id') != '' %}, S/N {{ scan.device_id }}{% endif %}{% if scan.get('software_version') %}, SW {{ scan.software_version }}{% endif %}{% if frame.get('instructions') %}; {{ frame.instructions }}{% endif %}</photoshop:Instructions>
+      {% if project.get('description') %}<digie35:ProjectDescription>{{ project.description }}</digie35:ProjectDescription>{% endif %}
+      {% if film.get('description') %}<digie35:FilmDescription>{{ film.description }}</digie35:FilmDescription>{% endif %}
+      {% for field, tag in [('device_id', 'DeviceID'), ('hardware_version', 'HardwareVersion'), ('software_version', 'SoftwareVersion'), ('scanned_at', 'ScanDate')] %}
+      {% if scan.get(field) is not none and scan.get(field) != '' %}<digie35:{{ tag }}>{{ scan[field] }}</digie35:{{ tag }}>{% endif %}
+      {% endfor %}
+    </rdf:Description>
+  </rdf:RDF>
+</x:xmpmeta>

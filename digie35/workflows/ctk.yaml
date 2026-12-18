@@ -1,0 +1,237 @@
+name: ČTK
+schema_version: 1
+metadata_profile:
+  fields:
+    je_nulka:
+      label: Nulka
+      type: checkbox
+      scopes:
+      - frame
+      persist: false
+      hidden: true
+      help: Volba zda se jedná o nulku nebo lomeninu
+      default: false
+      multi: true
+    lomenina:
+      label: Lomenina
+      type: counter
+      scopes:
+      - frame
+      persist: false
+      hidden: true
+      help: Počítadlo lomenin podle masky. Pokud číslo lomeniny už existuje, je přiřazeno
+        nejbližší volné vyšší
+      default: 1
+      multi: true
+      min: 1
+    stav:
+      label: Stav
+      type: choice
+      scopes:
+      - film
+      persist: false
+      hidden: true
+      choices:
+      - value: ZKP
+        label: Zhoršená kvalita
+      - value: NKP
+        label: Normální kvalita
+      default: ZKP
+    medium:
+      label: Typ média
+      type: choice
+      scopes:
+      - film
+      persist: false
+      hidden: true
+      choices:
+      - value: SF
+        label: Svitkový film
+      - value: KINO
+        label: Kinofilm
+      - value: DIA
+        label: Diapozitiv
+      default: SF
+    ctk_color:
+      label: Barevnost
+      type: choice
+      scopes:
+      - film
+      persist: false
+      hidden: true
+      choices:
+      - value: CB
+        label: Černobílý
+      - value: BN
+        label: Barevný negativ
+      - value: BP
+        label: Barevný pozitiv
+      default: CB
+    je_externi:
+      label: Externí
+      type: checkbox
+      scopes:
+      - film
+      persist: false
+      hidden: true
+      help: U externího zdroje se přidává přípona EX_ + název projektu
+      default: false
+layout:
+  frame:
+    accordion:
+    - je_nulka
+    - lomenina
+  film:
+    accordion:
+    - stav
+    - medium
+    - ctk_color
+    - je_externi
+rules:
+- visible:
+    lomenina: je_nulka == 0
+- if: ctk_color == 'CB'
+  'on':
+  - load
+  - change
+  watch:
+  - je_nulka
+  - lomenina
+  - stav
+  - medium
+  - ctk_color
+  - je_externi
+  effects:
+  - control: led
+    value: white
+  set:
+    color: '''monochrome'''
+- if: ctk_color == 'BN'
+  'on':
+  - load
+  - change
+  watch:
+  - je_nulka
+  - lomenina
+  - stav
+  - medium
+  - ctk_color
+  - je_externi
+  effects:
+  - control: led
+    value: white+red+green+blue
+  set:
+    color: '''color'''
+- if: ctk_color == 'BP'
+  'on':
+  - load
+  - change
+  watch:
+  - je_nulka
+  - lomenina
+  - stav
+  - medium
+  - ctk_color
+  - je_externi
+  effects:
+  - control: led
+    value: white
+  set:
+    color: '''color'''
+- if: 'True'
+  'on':
+  - load
+  - change
+  watch:
+  - je_nulka
+  - lomenina
+  - stav
+  - medium
+  - ctk_color
+  - je_externi
+  effects:
+  - control: invert
+    expr: ctk_color != 'BP'
+filename:
+  parts:
+    part1:
+      type: string
+      value: '{film_id}'
+      suffix: _
+      editable: false
+    je_nulka:
+      type: bool
+      used_in_pattern: false
+      editable: capture
+      true_str: '0'
+      false_str: /
+    lomenina:
+      type: counter
+      suffix: _
+      if: je_nulka == 0
+      regex: ^.+_(\d+)_
+      editable: capture
+    nulka:
+      type: string
+      value: '0'
+      suffix: _
+      if: je_nulka == 1
+      editable: false
+    stav:
+      type: enum
+      suffix: _
+      values:
+      - value: ZKP
+        name: Zhoršená kvalita
+      - value: NKP
+        name: Normální kvalita
+    medium:
+      type: enum
+      suffix: _
+      values:
+      - value: S
+        name: Sklo
+        enabled: false
+      - value: F
+        name: Papírová fotografie
+        enabled: false
+      - value: TELE
+        name: Telefoto
+        enabled: false
+      - value: K
+        name: Kontakt
+        enabled: false
+      - value: VN
+        name: Velký negativ
+        enabled: false
+      - value: SF
+        name: Svitkový film
+      - value: KINO
+        name: Kinofilm
+      - value: DIA
+        name: Diapozitiv
+    ctk_color:
+      type: enum
+      values:
+      - value: CB
+        name: Černobílý
+      - value: BN
+        name: Barevný negativ
+      - value: BP
+        name: Barevný pozitiv
+    cislo_nulky:
+      type: counter
+      regex: (\d+)$
+      prefix: _
+      digits: 1
+      if: je_nulka == 1
+      editable: false
+    je_externi:
+      type: bool
+      used_in_pattern: false
+    externi:
+      type: string
+      prefix: _EX_
+      value: '{project_id}'
+      if: je_externi == 1
+      editable: false

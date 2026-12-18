@@ -60,6 +60,9 @@ import stat
 import errno
 import digie35.mjpgserver as mjpgserver
 from digie35.gallery_settings import GallerySettings
+from digie35.project_settings import ProjectSettings
+from digie35.workflows import Workflows
+from digie35.gallery_properties import GalleryProperties
 from digie35.hdmi_preview import HdmiPreview
 from digie35.storage import LocalStorage, default_storage_directory
 from digie35.file_templates import FileTemplates
@@ -71,7 +74,7 @@ import shutil
 import signal
 import sys
 from threading import Lock, Thread, get_native_id
-from lxml import etree
+from digie35.sidecars import Sidecars, orientation
 from simpleeval import simple_eval
 import numpy as np
 
@@ -93,7 +96,6 @@ class CameraWrapper:
     _INTERTHREAD_CAPTURE_TIMEOUT = 0.050  # probably not needed, issou with Sony USB preview does not solve
     _MIN_PICTURE_FILE_SIZE = 100000
     _XMP_EXTENSION = ".xmp"
-    _XMP_NO_PRESET = "--no preset--"
     _FILE_TEMPLATE_EXTENSION = ".ftpl.yaml"
     _LINK_EXTENSION = ".lnk"
     _MAX_TRIGGER_TIMEOUT = 5000 # ms (int!), max.timeout to wait for event where trigger
@@ -154,7 +156,6 @@ class CameraWrapper:
             self._cur_proj_dir = None
             logging.getLogger().debug("Mediadir: %s, volumedir: %s" % (self._media_dir, self._volume_dir))
 
-        self._preset_dir = os.path.abspath(os.path.expandvars(kwargs["preset_dir"]))
         self._file_template_dir = os.path.abspath(os.path.expandvars(kwargs["file_template_dir"]))
 
     def _dump(self, obj, indent = 2, recursion=0):
@@ -1189,7 +1190,8 @@ class CameraWrapper:
                         fext2 = fext
                         if not download:
                             fext2 += self._LINK_EXTENSION
-                        while os.path.exists(target_no_ext + fext2):
+                        sidecars = kwargs.get("_sidecars", Sidecars([], {}))
+                        while os.path.exists(target_no_ext + fext2) or any(path.exists() for path in sidecars.paths(target_no_ext + fext)):
                             counter += 1
                             target_no_ext = f"{target_no_ext_1} ({counter})"
                         target = target_no_ext + fext
@@ -1199,151 +1201,14 @@ class CameraWrapper:
                             logging.getLogger().debug("gp_camera_file_get(%s, %s, %s)" % (camera_filepath.folder, camera_filepath.name, gp.GP_FILE_TYPE_NORMAL))
                             camera_file = gp.check_result(gp.gp_camera_file_get(self._camera, camera_filepath.folder, camera_filepath.name, gp.GP_FILE_TYPE_NORMAL))
                             gp.check_result(gp.gp_file_save(camera_file, target))
-                            if delete:
-                                logging.getLogger().debug(f"Delete image '%s'", camera_filepath.name)
-                                gp.check_result(gp.gp_camera_file_delete(self._camera, camera_filepath.folder, camera_filepath.name))
                         else:
                             logging.getLogger().info(f"Image link for '%s'", target)
                             with open(target + self._LINK_EXTENSION, "w") as file:
                                 file.write("%s\n%s\n%s\n%s" % (self._camera_id, camera_filepath.folder, camera_filepath.name, now_s))
-                        if kwargs.get("preset", False):
-                            # generate XMP file with the same name, see https://github.com/adobe/XMP-Toolkit-SDK/blob/main/docs/
-                            # https://www.digitalgalen.net/Documents/External/XMP/XMPSpecificationPart2.pdf
-
-                            namespaces = {
-                                "x": "adobe:ns:meta/",
-                                "rdf": "http://www.w3.org/1999/02/22-rdf-syntax-ns#",
-                                "xmp": "http://ns.adobe.com/xap/1.0/",
-                                "dc": "http://purl.org/dc/elements/1.1/",
-                                "tiff": "http://ns.adobe.com/tiff/1.0/",
-                                "photoshop": "http://ns.adobe.com/photoshop/1.0/",
-                            }
-                            custom_tree = etree.Element("{%s}xmpmeta" % (namespaces["x"]), nsmap={"x": namespaces["x"]})
-                            rdf = etree.SubElement(custom_tree, "{%s}RDF" % (namespaces["rdf"]), nsmap={"rdf": namespaces["rdf"]})
-                            now_s2 = now.strftime("%Y-%m-%dT%H:%M:%S")
-                            description = etree.SubElement(
-                                rdf,
-                                "{%s}Description" % (namespaces["rdf"]),
-                                attrib={
-                                    "{%s}about" % (namespaces["rdf"]) : fname + fext,
-                                    "{%s}CreateDate" % (namespaces["xmp"]): now_s2,
-                                    "{%s}ModifyDate" % (namespaces["xmp"]): now_s2,
-                                },
-                                nsmap={
-                                    "xmp": namespaces["xmp"],
-                                    "dc": namespaces["dc"],
-                                    "tiff": namespaces["tiff"],
-                                    "photoshop": namespaces["photoshop"],
-                                }
-                            )
-                            orientation = None
-                            rotation = kwargs.get("rotation", 0)
-                            if kwargs.get("flipped", False):
-                                if rotation == 0:
-                                    orientation = 2
-                                elif rotation == 90:
-                                    orientation = 5
-                                elif rotation == 180:
-                                    orientation = 4
-                                elif rotation == 270:
-                                    orientation = 7
-                            else:
-                                if rotation == 0:
-                                    orientation = 1
-                                elif rotation == 90:
-                                    orientation = 6
-                                elif rotation == 180:
-                                    orientation = 3
-                                elif rotation == 270:
-                                    orientation = 8
-                            if orientation != None:
-                                description.set("{%s}Orientation" % (namespaces["tiff"]), "%s" % (orientation))
-
-                            if kwargs.get("negative", None) != None:
-                                etree.SubElement(description, "{%s}Source" % (namespaces["photoshop"])).text = "%s film 35mm" % ("negative" if kwargs["negative"] else "positive")
-
-                            description.set("{%s}Identifier" % (namespaces["dc"]), "%s/%s" % (project_id, film_id))
-
-                            # add info about digie35
-                            dev_info = {}
-                            if digitizer_info != None:
-                                dev_info["device"] = "%s v%s #%s" % (digitizer_info["human_name"], digitizer_info["version"], digitizer_info["serial_number"])
-                            else:
-                                dev_info["device"] = digitizer.__class__.__name__
-                            dev_info["adapters"] = ",".join(f"{value.ID}" for key, value in digitizer._adapters.items())
-
-                            color = digitizer.get_current_backlight_color_and_exposure()
-                            if color[0] != None:
-                                dev_info["bl_color"] = color[0]
-                                dev_info["bl_exposure"] = color[1]
-                                dev_info["bl_gain"] = color[2]
-                            dev_info["preset"] = kwargs["preset"]
-                            etree.SubElement(description, "{%s}Instructions" % (namespaces["photoshop"])).text = ";".join(f"{key}:{value}" for key, value in dev_info.items())
-
-                            if isinstance(kwargs["preset"], str) and kwargs["preset"] != self._XMP_NO_PRESET:
-                                # data can be optionally in attribute or subelement
-                                preset_filepath = os.path.join(self._preset_dir, kwargs["preset"] + self._XMP_EXTENSION)
-                                #logging.getLogger().debug(f"XMP preset: '%s'", preset_filepath)
-                                preset_tree = etree.parse(preset_filepath).getroot()
-                                preset_descriptions = preset_tree.xpath(".//rdf:Description", namespaces=namespaces)
-                                if (preset_descriptions):
-                                    preset_description = preset_descriptions[0]
-                                    # logging.getLogger().debug("Preset Description:\n%s" % (etree.tostring(etree.ElementTree(preset_description), pretty_print=True).decode()))
-
-                                    # merge namespaces, we need clone subelement as seems nsmap cannot be updated
-                                    preset_nsmap = preset_description.nsmap
-                                    for prefix, uri in description.nsmap.items():
-                                        if prefix not in preset_nsmap:
-                                            # print(f"Add namespace: {prefix}=\"{uri}\"")
-                                            preset_nsmap[prefix] = uri
-
-                                    new_description = etree.SubElement(preset_description.getparent(), preset_description.tag, {}, preset_nsmap)
-
-                                    # copy attributes
-                                    for attr, value in description.attrib.items():
-                                        # print("set attr: %s = %s" % (attr, value))
-                                        new_description.set(attr, value)
-
-                                    # copy subelements
-                                    # merge elements
-                                    elems = description.xpath("*")
-                                    if elems:
-                                        for elem in elems:
-                                            elem_name = elem.tag
-                                            # print("merging elem: %s" % (elem_name))
-                                            new_description.append(elem)
-
-                                    # merge preset attributes
-                                    for attr, value in preset_description.attrib.items():
-                                        if attr not in new_description.attrib:
-                                            # print("merging preset attr: %s" % (attr))
-                                            elems = new_description.findall(f"{attr}")
-                                            if not elems:
-                                                new_description.set(attr, value)
-                                    # merge preset elements
-                                    elems = preset_description.xpath("*")
-                                    if elems:
-                                        for elem in elems:
-                                            elem_name = elem.tag
-                                            # print("merging elem: %s" % (elem_name))
-                                            if elem_name not in new_description.attrib and not new_description.findall(f"{elem_name}"):
-                                                new_description.append(elem)
-
-                                    #logging.getLogger().debug("New Description:\n%s" % (etree.tostring(etree.ElementTree(new_description), pretty_print=True).decode()))
-                                    preset_description.getparent().append(new_description)
-                                    preset_description.getparent().remove(preset_description)
-
-                                    output_tree = preset_tree
-                                else:
-                                    output_tree = custom_tree
-                            else:
-                                output_tree = custom_tree
-
-                            target_xml = etree.tostring(output_tree, pretty_print=True, encoding="utf-8").decode("utf-8")
-                            target_xmp = target_no_ext + self._XMP_EXTENSION
-                            logging.getLogger().debug(f"XMP file: '%s'", target_xmp)
-                            with open(target_xmp, "w", encoding="utf-8") as f:
-                                f.write(target_xml)
+                        sidecars.write(target)
+                        if download and delete:
+                            logging.getLogger().debug(f"Delete image '%s'", camera_filepath.name)
+                            gp.check_result(gp.gp_camera_file_delete(self._camera, camera_filepath.folder, camera_filepath.name))
 
                         if self._frame_buffer != None:
                             frame = self._frame_buffer.get_latest_frame(started_timestamp - datetime.timedelta(seconds=2))
@@ -1432,6 +1297,18 @@ class CameraWrapper:
             if tpl2.get("errors", None):
                 raise CameraControlError("Filename validation error: %s" % (tpl2["errors"], ))
 
+            scan_time = datetime.datetime.now(datetime.timezone.utc)
+            info = digitizer_info or {}
+            rotation = kwargs.get('rotation', 0)
+            flipped = kwargs.get('flipped', False)
+            scan = dict(negative=kwargs.get('negative', False), rotation=rotation, flipped=flipped,
+                        orientation=orientation(rotation, flipped), scanned_at=scan_time.isoformat(),
+                        device_name=info.get('human_name', 'Digie35'), device_id=info.get('serial_number'),
+                        hardware_version=info.get('version'), software_version=__version__, camera_id=camera_id)
+            scan['backlight'] = digitizer.get_current_backlight_color_and_exposure()
+            kwargs['_sidecars'] = Sidecars.prepare(project_settings, self, project_id, film_id,
+                                                  file_template['values'], scan)
+
             self._acquire_capture_lock()
             self._capture_in_progress = True
             self._camera_action = "shoot"
@@ -1444,6 +1321,8 @@ class CameraWrapper:
                         time.sleep(self._FLATTEN_TIMEOUT)
 
                 started_timestamp = datetime.datetime.now(datetime.timezone.utc)
+                if kwargs['_sidecars'].templates:
+                    kwargs['_sidecars'].context['scan']['scanned_at'] = started_timestamp.isoformat()
                 self._get_snapshot(kwargs.get("snapshot_url", False))
 
                 logging.getLogger().debug(f"CameraId: {camera_id}, wire_trigger: {wire_trigger}")
@@ -1949,21 +1828,6 @@ class CameraWrapper:
             result["error"] = str(error)
         return result
 
-    def list_presets(self):
-
-        result = [self._XMP_NO_PRESET]
-        filenames = os.listdir(self._preset_dir)
-        filenames.sort()
-        for filename in filenames:
-            if filename[0] == ".":
-                continue
-            filepath = os.path.join(self._preset_dir, filename)
-            if os.path.isfile(filepath):
-                fname, fext = os.path.splitext(filename)
-                if fext == self._XMP_EXTENSION:
-                    result.append(fname)
-        return result
-
     def load_file_template(self, template_id):
         if not template_id:
             return None
@@ -2038,20 +1902,51 @@ class CameraWrapper:
                     result[part_id] = ""
         return result
 
-    def validate_file_template(self, template_id, values, project_id, film_id, camera_filename="capt0000", now = datetime.datetime.now()):
+    def _workflow_values(self, values, project_id, film_id):
+        selection, profile, workflow = project_settings.effective()
+        resolved = {}
+        for key, field in profile['fields'].items():
+            resolved[key] = field.get('default', False if field['type']=='checkbox' else '')
+        for scope, fid in [('project',''),('film',film_id)]:
+            for key, value in self._gallery_settings(project_id, fid).load().items():
+                field=profile['fields'].get(key)
+                if field and scope in field['scopes'] and field.get('persist',True): resolved[key]=value
+        for key,value in values.items():
+            field=profile['fields'].get(key)
+            if field and not field.get('persist',True):
+                if field['type']=='checkbox': value=value in (True,1,'1','true')
+                resolved[key]=value
+        return workflow,resolved
+
+    def validate_file_template(self, template_id, values, project_id, film_id, camera_filename="capt0000", now=None):
+        now = now or datetime.datetime.now()
+        try:
+            workflow, resolved = self._workflow_values(values,project_id,film_id)
+            result = Workflows.filename(workflow,resolved,self._validate_filename_parts,project_id,film_id,camera_filename,now)
+            result['template_id']=project_settings.selection()['workflow']
+            return result
+        except Exception as error:
+            return {'template_id':project_settings.selection()['workflow'],'filename':'','parts':{},'actions':[],'errors':{'workflow':str(error)}}
+
+    def workflow_event(self, project_id, film_id, values=None, event='change', changed=None):
+        if event not in ('load','change'): raise ValueError('Invalid workflow event')
+        workflow, resolved = self._workflow_values(values or {},project_id,film_id)
+        resolved, visible, effects = Workflows.rules(workflow,resolved,event,changed)
+        return {'visible':visible,'effects':effects}
+
+    def _validate_filename_parts(self, tpl, values, project_id, film_id, camera_filename, now):
         parts2 = {}
         actions = []
         errors = {}
-        result = {"template_id": template_id}
+        result = {}
         use_default = True
 
-        if template_id != "":
+        if tpl:
             tokens = {
                 "project_id": project_id,
                 "film_id": film_id,
                 "camera_filename": camera_filename,
             }
-            tpl = self.load_file_template(template_id)
             filename = ""
             for part_id in list(tpl.get("parts", {})):
                 part = tpl["parts"][part_id]
@@ -2182,24 +2077,6 @@ class CameraWrapper:
                 if filename != os.path.basename(filename):
                     errors["*"] = "Vulnerable file template result (%s)" % (filename)
 
-            for effect_id in list(tpl.get("effects", {})):
-                effect = tpl["effects"][effect_id]
-                b = True
-                eval_str = effect.get("if")
-                if eval_str:
-                    b = False
-                    try:
-                        b = simple_eval(eval_str, names=self._make_default_values(tpl.get("parts", {}), values))
-                    except Exception as e:
-                        logging.getLogger().error(e)
-                if b:
-                    for action in effect.get("actions", []):
-                        if "value" in action:
-                            try:
-                                action["value"] = simple_eval(action["value"], names=values)
-                            except:
-                                pass
-                        actions.append(action)
 
 
         if use_default:
@@ -2501,6 +2378,17 @@ async def ws_control_handler(websocket, path):
                             reply = camera.list_volumes()
                         case "SET_VOLUME":
                             reply = safe_call(camera.set_volume, **params)
+                        case "GALLERY_PROPERTIES_GET":
+                            reply = safe_call(GalleryProperties(project_settings, camera).get, **params)
+                        case "GALLERY_PROPERTIES_SAVE":
+                            reply = safe_call(GalleryProperties(project_settings, camera).save, **params)
+                        case "GET_PROJECT_SETTINGS":
+                            reply = project_settings.get()
+                        case "SET_PROJECT_SETTINGS":
+                            reply = project_settings.save(params.get("metadata_profile"), params.get("sidecar_templates"), params.get("workflow"))
+                            for client in ws_control_clients.copy():
+                                if client is not websocket:
+                                    await send(client, {"cmd": "PROJECT_SETTINGS", "payload": reply})
                         case "LIST_PROJECTS":
                             reply = camera.list_projects()
                         case "CREATE_PROJECT":
@@ -2513,6 +2401,9 @@ async def ws_control_handler(websocket, path):
                             reply = safe_call(camera.get_project, **params)
 
                         case "CREATE_FILM":
+                            initial = GalleryProperties(project_settings, camera).new_film_values(params.get("project_id"), params.get("source_film_id"))
+                            initial.update(params.get("settings") or {})
+                            params["settings"] = initial
                             reply = safe_call(camera.create_film, **params)
                         case "UPDATE_FILM":
                             reply = safe_call(camera.update_film, **params)
@@ -2525,6 +2416,45 @@ async def ws_control_handler(websocket, path):
                         case "MOVE_CAPTURES":
                             reply = safe_call(camera.move_captures, **params)
 
+                        case "METADATA_PROFILE_GET":
+                            reply = project_settings.profiles.get(params.get("id"))
+                        case "METADATA_PROFILE_SAVE":
+                            reply = project_settings.profiles.save(params.get("text"), params.get("id"))
+                            state = project_settings.get()
+                            selection = dict(state["selection"], metadata_profile=reply["id"])
+                            project_settings.storage.save("settings", "project_settings", selection)
+                            state["selection"] = selection
+                            reply["settings"] = state
+                            for client in ws_control_clients.copy():
+                                if client is not websocket:
+                                    await send(client, {"cmd": "PROJECT_SETTINGS", "payload": state})
+                        case "METADATA_PROFILE_DELETE":
+                            reply = project_settings.profiles.delete(params.get("id"))
+                            state = project_settings.get()
+                            reply["settings"] = state
+                            for client in ws_control_clients.copy():
+                                if client is not websocket:
+                                    await send(client, {"cmd": "PROJECT_SETTINGS", "payload": state})
+                        case "WORKFLOW_GET":
+                            reply = project_settings.workflows.get(params.get("id"))
+                        case "WORKFLOW_SAVE":
+                            reply = project_settings.workflows.save(params.get("text"),params.get("id"))
+                            state = project_settings.selection()
+                            reply['settings'] = project_settings.save(state['metadata_profile'],state['sidecar_templates'],reply['id'])
+                            for client in ws_control_clients.copy():
+                                if client is not websocket: await send(client, {'cmd':'PROJECT_SETTINGS','payload':reply['settings']})
+                        case "WORKFLOW_DELETE":
+                            workflow_id=params.get('id')
+                            project_settings.workflows.get(workflow_id)
+                            if not workflow_id.startswith('user:'): raise ValueError('Built-in workflows cannot be deleted')
+                            state=project_settings.selection()
+                            if state['workflow']==workflow_id: project_settings.save(state['metadata_profile'],state['sidecar_templates'],'default')
+                            reply=project_settings.workflows.delete(workflow_id)
+                            reply['settings']=project_settings.get()
+                            for client in ws_control_clients.copy():
+                                if client is not websocket: await send(client, {'cmd':'PROJECT_SETTINGS','payload':reply['settings']})
+                        case "WORKFLOW_EVENT":
+                            reply=safe_call(camera.workflow_event, **params)
                         case "FILE_TEMPLATE_GET":
                             reply = file_templates.get(params.get("id"))
                         case "FILE_TEMPLATE_LIST":
@@ -2755,7 +2685,6 @@ async def ws_control_handler(websocket, path):
                                 reply["usbpreview"] = camera._camera_preview
                                 selected = getattr(camera, "_selected_camera_state", None)
                                 reply["selected_camera"] = selected if selected and selected["id"] == camera._camera_id else None
-                                reply["preset_list"] = camera.list_presets()
                                 reply["file_template_list"] = camera.list_file_templates()
                         case "BYE":
                             reply = ""
@@ -2767,7 +2696,7 @@ async def ws_control_handler(websocket, path):
                         reply = digitizer.get_state(True)
                 except Exception as e:
                     logging.getLogger().error(e, exc_info=True)
-                    reply = {"error": str(e)} if cmd.startswith(("COLOR_PROFILE_", "CALIBRATION_", "LED_PRESET_", "WB_", "FILE_TEMPLATE_")) else repr(e)
+                    reply = {"error": str(e)} if cmd == "SET_PROJECT_SETTINGS" or cmd.startswith(("COLOR_PROFILE_", "CALIBRATION_", "LED_PRESET_", "WB_", "FILE_TEMPLATE_", "METADATA_PROFILE_", "GALLERY_PROPERTIES_", "WORKFLOW_")) else repr(e)
 
                 if isinstance(reply, (dict, list, set)):
                     if client_context != None:
@@ -3118,7 +3047,7 @@ def main():
     #argParser.add_argument("-c", "--config", dest="configFile", metavar="FILEPATH", type=argparse.FileType('r'), help="RPi+HAT configuration file in YAML")
     argParser.add_argument("-d", "--directory", dest="proj_dir", metavar="PATH", default="/media/pi/*", help=f"Project directory, via asterisk are supported dynamically mounted disks, env variables are supported, e.g.$HOME/.digie35/projects, default: %(default)s")
     argParser.add_argument("--storage-directory", dest="storage_dir", metavar="PATH", default=default_storage_directory(), help="Local server data and profiles; supports ~ and environment variables, default: %(default)s")
-    argParser.add_argument("-P", "--preset_directory", dest="preset_dir", metavar="PATH", default=os.path.join(os.path.dirname(__file__), "preset"), help=f"XMP preset directory, e.g.$HOME/.digie35/preset, default: %(default)s")
+    argParser.add_argument("-P", "--preset_directory", dest="preset_dir", help=argparse.SUPPRESS)
     argParser.add_argument("-T", "--file_template_directory", dest="file_template_dir", metavar="PATH", default=os.path.join(os.path.dirname(__file__), "file_template"), help=f"File template directory, e.g.$HOME/.digie35/file_template, default: %(default)s")
     argParser.add_argument("-w", "--addr", dest="wsAddr", metavar="ADDR", default="0.0.0.0", help=f"Websocket listener bind address ('0.0.0.0' = all addresses), default: %(default)s")
     argParser.add_argument("-p", "--port", dest="wsControlPort", metavar="PORT", type=int, default=8400, help=f"Websocket control listener port, default: %(default)s")
@@ -3176,6 +3105,8 @@ def main():
     except (OSError, ValueError) as error:
         argParser.error(f"Cannot initialize storage directory '{args.storage_dir}': {error}")
     logging.getLogger().info("Local storage: %s", local_storage.directory)
+    global project_settings
+    project_settings = ProjectSettings(local_storage)
     global file_templates
     file_templates = FileTemplates(local_storage, args.file_template_dir)
     global color_profiles

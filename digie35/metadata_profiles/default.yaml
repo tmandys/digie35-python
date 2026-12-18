@@ -1,0 +1,16 @@
+id: default
+name: Default
+schema_version: 1
+
+fields:
+  film_name_pattern:
+    label: Film name pattern
+    help: Define film numbering
+    type: text
+    scopes: [project]
+    default: "{n}"
+
+  description:
+    label: Description
+    type: multiline
+    scopes: [project, film, frame]

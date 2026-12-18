@@ -1,0 +1,113 @@
+name: Extended example
+schema_version: 1
+metadata_profile:
+  fields:
+    film_type:
+      label: Type
+      type: choice
+      scopes:
+      - film
+      persist: false
+      hidden: true
+      choices:
+      - value: NEG
+        label: Negative
+      - value: POS
+        label: Positive
+      default: NEG
+    pos_counter:
+      label: Counter
+      type: counter
+      scopes:
+      - film
+      persist: false
+      hidden: true
+      default: 1
+      min: 1
+    timestamp:
+      label: Timestamp
+      type: datetime
+      scopes:
+      - film
+      persist: false
+      hidden: true
+      default: ''
+    brand:
+      label: Film brand
+      type: text
+      scopes:
+      - film
+      persist: false
+      hidden: true
+      default: ''
+      max_length: 8
+      regex: ^$|^[A-Z][A-Z_0-9]*$
+    user_id:
+      label: User id
+      type: number
+      scopes:
+      - film
+      persist: false
+      hidden: true
+      min: 1
+      max: 99
+layout:
+  film:
+    accordion:
+    - film_type
+    - pos_counter
+    - timestamp
+    - brand
+    - user_id
+rules:
+- visible:
+    pos_counter: film_type == 'POS'
+filename:
+  parts:
+    project_film_id:
+      type: string
+      editable: false
+      value: '{project_id}_{film_id}'
+      suffix: _
+    film_type:
+      type: enum
+      suffix: _
+      values:
+      - value: NEG
+        name: Negative
+      - value: POS
+        name: Positive
+    neg_counter:
+      type: counter
+      regex: _NEG_(\d+)_
+      suffix: _
+      digits: 4
+      editable: false
+      if: film_type == 'NEG'
+    pos_counter:
+      type: counter
+      regex: _POS_(\d+)_
+      suffix: _
+      digits: 4
+      if: film_type == 'POS'
+    orig_name:
+      type: string
+      editable: false
+      value: '{camera_filename}'
+      suffix: _
+    timestamp:
+      type: datetime
+      format: '%Y%m%d-%H%M%S'
+      required: false
+    brand:
+      type: string
+      max_length: 8
+      required: false
+      prefix: _
+      regex: ^$|^[A-Z][A-Z_0-9]*$
+    user_id:
+      type: number
+      required: false
+      min: 1
+      max: 99
+      prefix: _

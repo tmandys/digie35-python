@@ -1,5 +1,6 @@
 """Project/film settings stored beside the scanned material."""
 import math
+import re
 import os
 from pathlib import Path
 import tempfile
@@ -90,13 +91,15 @@ class GallerySettings:
                     pass
             return values
 
-    def update(self, values=None, description=None):
+    def update(self, values=None, description=None, unset=()):
         patch = {} if values is None else values
         self.validate(patch)
         if description is not None and not isinstance(description, str):
             raise ValueError("Description must be text")
         with _LOCK:
             merged = self.load()
+            for key in unset:
+                merged.pop(key, None)
             merged.update(patch)
             if description is not None:
                 merged['description'] = description
@@ -126,3 +129,19 @@ class GallerySettings:
             self.path.unlink(missing_ok=True)
             self.legacy.unlink(missing_ok=True)
             self.directory.rmdir()
+
+
+def validate_input_constraints(field, key):
+    """Validate the common constraints used by metadata and workflow inputs."""
+    if field.get('type') in ('number', 'counter'):
+        for prop in ('min', 'max'):
+            if prop in field and type(field[prop]) is not int:
+                raise ValueError(f'{key}.{prop} must be an integer')
+        if field.get('min', 1 if field['type']=='counter' else -math.inf) > field.get('max', math.inf):
+            raise ValueError(f'{key}: min exceeds max')
+    if 'max_length' in field and (type(field['max_length']) is not int or field['max_length'] < 0):
+        raise ValueError(f'{key}.max_length must be a nonnegative integer')
+    if 'regex' in field:
+        if not isinstance(field['regex'],str): raise ValueError(f'{key}.regex must be text')
+        try: re.compile(field['regex'])
+        except re.error as error: raise ValueError(f'{key}.regex: {error}') from error

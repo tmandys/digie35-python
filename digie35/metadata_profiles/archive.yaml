@@ -1,0 +1,204 @@
+# Draft form definition. The metadata editor/loader is not implemented yet.
+# IDs match sidecar_templates/lightroom.xmp. Description is the frame caption;
+# project/film descriptions remain separate and are not inherited.
+# inherit: true requests project -> film -> frame resolution by the future loader.
+# The resolved values must be passed in frame to the sidecar template.
+# list means a list of strings. Choice values preserve YAML bool/int/null types.
+# An absent inherited value inherits; an explicitly empty value clears it.
+# GPS strings require validation by the future loader before XMP rendering.
+# scan.* device information and capture state are automatic, not editable fields.
+id: archive
+name: Archive
+schema_version: 1
+description: Detailed archival metadata for projects, films and individual frames.
+fields:
+  film_name_pattern:
+    label: Film name pattern
+    type: text
+    scopes:
+    - project
+    default: '{n}'
+  description:
+    label: Description
+    type: multiline
+    scopes:
+    - project
+    - film
+    - frame
+  color:
+    label: Film color
+    type: choice
+    scopes:
+    - film
+    choices:
+    - color
+    - monochrome
+    default: color
+  title:
+    label: Title
+    type: text
+    scopes:
+    - frame
+    help: Name of the original photograph, if known.
+  user_comment:
+    label: User comment
+    type: multiline
+    scopes:
+    - frame
+  headline:
+    label: Headline
+    type: text
+    scopes:
+    - frame
+  copyright:
+    label: Copyright
+    type: text
+    scopes: &id001
+    - project
+    - film
+    - frame
+    inherit: true
+  copyright_marked:
+    label: Copyright status
+    type: choice
+    scopes: *id001
+    choices:
+    - value: null
+      label: Unknown
+    - value: true
+      label: Copyrighted
+    - value: false
+      label: Not copyrighted
+    inherit: true
+  creators:
+    label: Photographers
+    type: list
+    scopes: *id001
+    help: Creators of the original photographs, not the scanning operator.
+    inherit: true
+  contact_email:
+    label: Contact email
+    type: text
+    scopes: *id001
+    inherit: true
+  contact_website:
+    label: Contact website
+    type: text
+    scopes: *id001
+    inherit: true
+  credit:
+    label: Credit line
+    type: text
+    scopes: *id001
+    inherit: true
+  country:
+    label: Country
+    type: text
+    scopes: *id001
+    inherit: true
+    help: Present-day country of the photographed location.
+  country_code:
+    label: Country code
+    type: text
+    scopes: *id001
+    inherit: true
+    help: Two-letter ISO country code, for example CZ.
+  state:
+    label: State / Province
+    type: text
+    scopes: *id001
+    inherit: true
+  city:
+    label: City
+    type: text
+    scopes: *id001
+    inherit: true
+  sublocation:
+    label: Sublocation
+    type: text
+    scopes: *id001
+    inherit: true
+  date_created:
+    label: Original date
+    type: text
+    scopes:
+    - frame
+    help: 'Known date of the original photograph: YYYY, YYYY-MM or YYYY-MM-DD. Do
+      not invent missing month/day; this is not the scan date.'
+  persons:
+    label: People shown
+    type: list
+    scopes:
+    - frame
+    help: One person per list item.
+  event:
+    label: Event
+    type: text
+    scopes: *id001
+    inherit: true
+  keywords:
+    label: Keywords
+    type: list
+    scopes: *id001
+    inherit: true
+  source:
+    label: Original material
+    type: multiline
+    scopes: *id001
+    help: 'For example: black-and-white negative, 18 x 13 cm, glass plate.'
+    inherit: true
+  instructions:
+    label: Additional digitization notes
+    type: multiline
+    scopes: *id001
+    help: Appended to automatic Digie35 device information by the sidecar template.
+    inherit: true
+  gps_latitude:
+    label: Latitude
+    type: text
+    scopes:
+    - frame
+    help: XMP coordinate, e.g. 50,5.0N. Requires longitude. Location of the original
+      photograph, not the scanner.
+  gps_longitude:
+    label: Longitude
+    type: text
+    scopes:
+    - frame
+    help: XMP coordinate, e.g. 14,25.0E. Requires latitude.
+  gps_altitude:
+    label: Altitude
+    type: text
+    scopes:
+    - frame
+    help: Nonnegative XMP rational in metres, e.g. 250/1. Requires altitude reference.
+  gps_altitude_ref:
+    label: Altitude reference
+    type: choice
+    scopes:
+    - frame
+    choices:
+    - value: null
+      label: Unknown
+    - value: 0
+      label: Above sea level
+    - value: 1
+      label: Below sea level
+  gps_direction:
+    label: Image direction
+    type: text
+    scopes:
+    - frame
+    help: XMP rational in degrees, e.g. 90/1. Requires direction reference.
+  gps_direction_ref:
+    label: Direction reference
+    type: choice
+    scopes:
+    - frame
+    choices:
+    - value: null
+      label: Unknown
+    - value: T
+      label: True north
+    - value: M
+      label: Magnetic north
