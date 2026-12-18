@@ -59,6 +59,7 @@ import subprocess
 import stat
 import errno
 import digie35.mjpgserver as mjpgserver
+from digie35.gallery_settings import GallerySettings
 from digie35.hdmi_preview import HdmiPreview
 from digie35.storage import LocalStorage, default_storage_directory
 from digie35.file_templates import FileTemplates
@@ -88,6 +89,7 @@ class CameraControlError(Exception):
 
 class CameraWrapper:
     _DESCRIPTION_FILENAME = ".description.txt"
+    _SETTINGS_FILENAME = ".settings.yaml"
     _INTERTHREAD_CAPTURE_TIMEOUT = 0.050  # probably not needed, issou with Sony USB preview does not solve
     _MIN_PICTURE_FILE_SIZE = 100000
     _XMP_EXTENSION = ".xmp"
@@ -1749,20 +1751,20 @@ class CameraWrapper:
         if not reg.match(id):
             raise CameraControlError(f"Wrong {fld} value: {id}")
 
-    def create_project(self, project_id, project_descr):
+    def create_project(self, project_id, project_descr=None, settings=None):
         self._check_project_exists(project_id, True)
+        GallerySettings.validate(settings if settings is not None else {})
+        if project_descr is not None and not isinstance(project_descr, str):
+            raise ValueError("Description must be text")
         path = self._get_path(project_id)
         if not os.path.isdir(path):
             os.mkdir(path)
-        return self.update_project(project_id, project_descr)
+        return self.update_project(project_id, project_descr, settings)
 
     def get_project(self, project_id, film_id = None):
         self._check_project_exists(project_id)
-        with open(self._get_descr(project_id), "r") as f:
-            result = {
-                "id": project_id,
-                "descr": f.read()
-            }
+        settings = self._gallery_settings(project_id).load()
+        result = {"id": project_id, "descr": settings.get("description", ""), "settings": settings}
         if film_id != None:
             path = self._get_path(project_id, film_id)
             if os.path.isdir(path):
@@ -1779,25 +1781,19 @@ class CameraWrapper:
                     try:
                         films.append(self.get_film(project_id, filename))
                     except Exception as e:
-                        logging.getLogger().error(f"Cannot append film: {project_id}/{filename}")
+                        logging.getLogger().error("Cannot append film %s/%s: %s", project_id, filename, e)
             result["film_list"] = films
         return result
 
-    def update_project(self, project_id, project_descr):
+    def update_project(self, project_id, project_descr=None, settings=None):
         self._check_project_exists(project_id)
-        with open(self._get_descr(project_id), "w") as f:
-            f.write(project_descr)
+        self._gallery_settings(project_id).update(settings, project_descr)
         return self.get_project(project_id)
 
     def delete_project(self, project_id):
-        project = self.get_project(project_id)
-        if not hasattr(project, "film_list"):
-            path = self._get_path(project_id)
-            os.remove(self._get_descr(project_id))
-            os.rmdir(path)
-            return {"status": "OK"}
-        else:
-            raise CameraControlError(f"Project '%s' is not empty" % project_id)
+        self._check_project_exists(project_id)
+        self._gallery_settings(project_id).delete_empty_directory()
+        return {"status": "OK"}
 
     def list_projects(self):
         filenames = os.listdir(self._get_path(""))
@@ -1809,44 +1805,36 @@ class CameraWrapper:
                 continue
             path = self._get_path(filename)
             if os.path.isdir(path):
-                if os.path.isfile(os.path.join(path, self._DESCRIPTION_FILENAME)):
+                if os.path.isfile(os.path.join(path, self._DESCRIPTION_FILENAME)) or os.path.isfile(os.path.join(path, self._SETTINGS_FILENAME)):
                     try:
                         projects.append(self.get_project(filename))
                     except Exception as e:
-                        logging.getLogger().error(f"Cannot add project: {filename}")
+                        logging.getLogger().error("Cannot add project %s: %s", filename, e)
         return {"project_list": projects}
 
-    def create_film(self, project_id, film_id, film_descr):
+    def create_film(self, project_id, film_id, film_descr=None, settings=None):
         self._check_film_exists(project_id, film_id, True)
+        GallerySettings.validate(settings if settings is not None else {})
+        if film_descr is not None and not isinstance(film_descr, str):
+            raise ValueError("Description must be text")
         path = self._get_path(project_id, film_id)
         os.mkdir(path)
-        return self.update_film(project_id, film_id, film_descr)
+        return self.update_film(project_id, film_id, film_descr, settings)
 
-    def update_film(self, project_id, film_id, film_descr):
+    def update_film(self, project_id, film_id, film_descr=None, settings=None):
         self._check_film_exists(project_id, film_id)
-        with open(self._get_descr(project_id, film_id), "w") as f:
-            f.write(film_descr)
+        self._gallery_settings(project_id, film_id).update(settings, film_descr)
         return self.get_film(project_id, film_id)
 
     def delete_film(self, project_id, film_id):
         self._check_film_exists(project_id, film_id)
-        path = self._get_path(project_id, film_id)
-        descr_filepath = self._get_descr(project_id, film_id)
-        if os.path.isfile(descr_filepath):
-            os.remove(descr_filepath)
-        os.rmdir(path)
+        self._gallery_settings(project_id, film_id).delete_empty_directory()
         return {"status": "OK"}
 
     def get_film(self, project_id, film_id):
         self._check_film_exists(project_id, film_id)
-        result = {
-            "id": film_id,
-            "descr": "",
-        }
-        descr_filepath = self._get_descr(project_id, film_id)
-        if os.path.isfile(descr_filepath):
-            with open(descr_filepath, "r") as f:
-                result["descr"] = f.read()
+        settings = self._gallery_settings(project_id, film_id).load()
+        result = {"id": film_id, "descr": settings.get("description", ""), "settings": settings}
         path = self._get_path(project_id, film_id)
         filenames = os.listdir(path)
         picture_files = {}
@@ -2238,16 +2226,16 @@ class CameraWrapper:
                 path = os.path.join(path, film_id)
         return path
 
-    def _get_descr(self, project_id, film_id = ""):
-        path = self._get_path(project_id, film_id)
-        return os.path.join(path, self._DESCRIPTION_FILENAME)
+    def _gallery_settings(self, project_id, film_id=""):
+        return GallerySettings(self._get_path(project_id, film_id),
+                               self._SETTINGS_FILENAME, self._DESCRIPTION_FILENAME)
 
     def _check_project_exists(self, project_id, neg = False):
         self._check_id(project_id, "project_id")
         path = self._get_path(project_id)
         if os.path.isdir(path):
             if neg:
-                if os.path.isfile(os.path.join(path, self._DESCRIPTION_FILENAME)):
+                if os.path.isfile(os.path.join(path, self._DESCRIPTION_FILENAME)) or os.path.isfile(os.path.join(path, self._SETTINGS_FILENAME)):
                     raise CameraControlError(f"Project '%s' already exists" % project_id)
         else:
             if not neg:

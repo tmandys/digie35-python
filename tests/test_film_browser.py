@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import unittest
 
 from digie35.mjpgserver import RingBuffer
+from digie35.gallery_settings import GallerySettings
 
 source = Path(__file__).resolve().parents[1] / 'digie35/digie35_server.py'
 tree = ast.parse(source.read_text(encoding='utf-8'))
@@ -30,7 +31,7 @@ class FilmBrowserTests(unittest.TestCase):
             _PREVIEW_SUFFIX_2='.preview.json', _MIN_PICTURE_FILE_SIZE=0,
             _check_film_exists=lambda *args: None,
             _get_path=lambda project, film, preview=False: str(self.preview if preview else self.folder),
-            _get_descr=lambda *args: str(self.folder / '.description'))
+            _gallery_settings=lambda *args: GallerySettings(self.folder))
         self.camera.get_film = lambda *args: ns['get_film'](self.camera, *args)
 
     def delete(self, names, **kwargs):
